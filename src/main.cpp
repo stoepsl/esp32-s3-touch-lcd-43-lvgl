@@ -1,0 +1,85 @@
+/*
+ * LVGL-Demo für das Waveshare ESP32-S3-Touch-LCD-4.3 (SKU 25948)
+ *
+ * Hardware-Initialisierung:
+ *   1. I2C-Bus (GPIO8/9) für IO-Expander CH422G und Touch GT911
+ *   2. CH422G: alle IO Ausgänge, Backlight an
+ *   3. LCD: RGB-Panel 800x480 über esp_lcd (Framebuffer im PSRAM)
+ *   4. GT911: Reset-Sequenz, dann Touch bereit
+ *   5. LVGL v9: Display + Touch-Indev, Demo-UI
+ *
+ * Flashen: PlatformIO (esp32-s3-devkitc-1, 16MB Flash, OPI-PSRAM)
+ *   pio run -t upload   und   pio device monitor
+ */
+#include <Arduino.h>
+#include <Wire.h>
+
+#include "board_config.h"
+#include "ch422g.h"
+#include "display.h"
+#include "gt911.h"
+#include "lvgl_port.h"
+#include "ui.h"
+
+// Scannt den I2C-Bus und gibt alle gefundenen 7-Bit-Adressen aus (Diagnose).
+static void i2c_scan()
+{
+    Serial.println("I2C-Scan (0x03..0x77):");
+    int found = 0;
+    for (uint8_t addr = 0x03; addr <= 0x77; addr++) {
+        Wire.beginTransmission(addr);
+        if (Wire.endTransmission() == 0) {
+            Serial.printf("  gefunden: 0x%02X\n", addr);
+            found++;
+        }
+    }
+    if (!found) {
+        Serial.println("  keine I2C-Teilnehmer gefunden!");
+    }
+}
+
+void setup()
+{
+    Serial.begin(115200);
+    delay(300);
+    Serial.println("\n=== ESP32-S3-Touch-LCD-4.3 LVGL Demo ===");
+
+    // PSRAM-Check (Board hat 8 MB OPI-PSRAM — ohne PSRAM schlägt die Puffer-Allokation fehl)
+    Serial.printf("PSRAM: %u Bytes, Flash: %u Bytes, Heap frei: %u Bytes\n",
+                  ESP.getPsramSize(), ESP.getFlashChipSize(), ESP.getFreeHeap());
+
+    // 1. I2C für CH422G + GT911
+    Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
+    Wire.setClock(I2C_CLK_HZ);
+
+    // 2. IO-Expander (Backlight, Resets, ...)
+    if (!expander.begin()) {
+        Serial.println("CH422G nicht erreichbar! (erwartet: Register-Adressen 0x24/0x38)");
+        i2c_scan();
+    } else {
+        Serial.println("CH422G OK (alle IO Ausgänge, Pegel high)");
+    }
+
+    // 3. Display (macht LCD-Reset + Backlight an)
+    if (!display.begin(&expander)) {
+        Serial.println("LCD-Init fehlgeschlagen!");
+        return;
+    }
+
+    // 4. Touch
+    touch.begin(&expander);
+
+    // 5. LVGL + UI
+    if (!lvgl_port_init(display.panel(), &touch)) {
+        return;
+    }
+    build_demo_ui(&display, &touch);
+
+    Serial.println("Setup fertig.");
+}
+
+void loop()
+{
+    lvgl_port_task();
+    delay(2);
+}
