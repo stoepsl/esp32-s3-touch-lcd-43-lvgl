@@ -16,15 +16,39 @@ static void btn_event_cb(lv_event_t *e)
     lv_label_set_text_fmt(label, "Klicks: %d", clicks);
 }
 
-// ---------- Slider -> Arc + Label ----------
-static void slider_event_cb(lv_event_t *e)
+// ---------- Temperatur-Slider (Werte vom Nano 33 BLE per I2C) ----------
+// Bereich -20,0..+20,0 °C in 0,1-°C-Schritten (int32 in Zehnteln)
+#define TEMP_SLIDER_MIN (-200)
+#define TEMP_SLIDER_MAX (400)
+
+static lv_obj_t *s_temp_slider = nullptr;
+static lv_obj_t *s_temp_arc = nullptr;
+static lv_obj_t *s_temp_label = nullptr;
+
+static void set_temp_widgets(int32_t tenths)
+{
+    if (tenths < TEMP_SLIDER_MIN) tenths = TEMP_SLIDER_MIN;
+    if (tenths > TEMP_SLIDER_MAX) tenths = TEMP_SLIDER_MAX;
+    if (s_temp_slider) {
+        lv_slider_set_value(s_temp_slider, tenths, LV_ANIM_OFF);
+    }
+    if (s_temp_arc) {
+        lv_arc_set_value(s_temp_arc, tenths);
+    }
+    if (s_temp_label) {
+        lv_label_set_text_fmt(s_temp_label, "%d.%d °C", tenths / 10, abs(tenths % 10));
+    }
+}
+
+static void temp_slider_event_cb(lv_event_t *e)
 {
     lv_obj_t *slider = lv_event_get_target_obj(e);
-    int32_t v = lv_slider_get_value(slider);
-    lv_obj_t *arc = (lv_obj_t *)lv_event_get_user_data(e);
-    lv_arc_set_value(arc, v);
-    lv_obj_t *lbl = (lv_obj_t *)lv_obj_get_user_data(arc);
-    lv_label_set_text_fmt(lbl, "%d %%", (int)v);
+    set_temp_widgets(lv_slider_get_value(slider));
+}
+
+void ui_set_temperature(float temp_c)
+{
+    set_temp_widgets((int32_t)lroundf(temp_c * 10.0f));
 }
 
 // ---------- Switch -> Backlight ----------
@@ -95,37 +119,43 @@ void build_demo_ui(Display *disp, GT911 *tp)
     lv_obj_align(count_label, LV_ALIGN_BOTTOM_MID, 0, -14);
     lv_obj_add_event_cb(btn, btn_event_cb, LV_EVENT_CLICKED, count_label);
 
-    // ---- Karte: Slider + Arc ----
-    lv_obj_t *card_slider = lv_obj_create(scr);
-    lv_obj_set_size(card_slider, 300, 150);
-    lv_obj_align_to(card_slider, card_btn, LV_ALIGN_OUT_RIGHT_MID, 20, 0);
-    lv_obj_set_style_bg_color(card_slider, lv_color_hex(0x1F2630), 0);
-    lv_obj_set_style_radius(card_slider, 12, 0);
-    lv_obj_set_style_border_width(card_slider, 0, 0);
+    // ---- Karte: Temperatur vom Nano 33 BLE (Slider -20..+20 °C + Arc) ----
+    lv_obj_t *card_temp = lv_obj_create(scr);
+    lv_obj_set_size(card_temp, 300, 150);
+    lv_obj_align_to(card_temp, card_btn, LV_ALIGN_OUT_RIGHT_MID, 20, 0);
+    lv_obj_set_style_bg_color(card_temp, lv_color_hex(0x1F2630), 0);
+    lv_obj_set_style_radius(card_temp, 12, 0);
+    lv_obj_set_style_border_width(card_temp, 0, 0);
 
-    lv_obj_t *arc = lv_arc_create(card_slider);
-    lv_obj_set_size(arc, 90, 90);
-    lv_obj_align(arc, LV_ALIGN_LEFT_MID, 16, 0);
-    lv_arc_set_rotation(arc, 135);
-    lv_arc_set_bg_angles(arc, 0, 270);
-    lv_arc_set_value(arc, 30);
+    lv_obj_t *temp_title = lv_label_create(card_temp);
+    lv_label_set_text(temp_title, "Temperatur (Nano 33 BLE)");
+    lv_obj_set_style_text_font(temp_title, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(temp_title, lv_color_hex(0x9AA0A6), 0);
+    lv_obj_align(temp_title, LV_ALIGN_TOP_MID, 0, 8);
 
-    lv_obj_t *arc_label = lv_label_create(arc);
-    lv_label_set_text(arc_label, "30 %");
-    lv_obj_center(arc_label);
-    lv_obj_set_user_data(arc, arc_label);
+    s_temp_arc = lv_arc_create(card_temp);
+    lv_obj_set_size(s_temp_arc, 80, 80);
+    lv_obj_align(s_temp_arc, LV_ALIGN_LEFT_MID, 14, 10);
+    lv_arc_set_rotation(s_temp_arc, 135);
+    lv_arc_set_bg_angles(s_temp_arc, 0, 270);
+    lv_arc_set_range(s_temp_arc, TEMP_SLIDER_MIN, TEMP_SLIDER_MAX);
+    lv_arc_set_value(s_temp_arc, 0);
 
-    lv_obj_t *slider = lv_slider_create(card_slider);
-    lv_obj_set_width(slider, 160);
-    lv_obj_align(slider, LV_ALIGN_RIGHT_MID, -16, 0);
-    lv_slider_set_range(slider, 0, 100);
-    lv_slider_set_value(slider, 30, LV_ANIM_OFF);
-    lv_obj_add_event_cb(slider, slider_event_cb, LV_EVENT_VALUE_CHANGED, arc);
+    s_temp_label = lv_label_create(s_temp_arc);
+    lv_label_set_text(s_temp_label, "--.- °C");
+    lv_obj_center(s_temp_label);
+
+    s_temp_slider = lv_slider_create(card_temp);
+    lv_obj_set_width(s_temp_slider, 150);
+    lv_obj_align(s_temp_slider, LV_ALIGN_RIGHT_MID, -14, 10);
+    lv_slider_set_range(s_temp_slider, TEMP_SLIDER_MIN, TEMP_SLIDER_MAX);
+    lv_slider_set_value(s_temp_slider, 0, LV_ANIM_OFF);
+    lv_obj_add_event_cb(s_temp_slider, temp_slider_event_cb, LV_EVENT_VALUE_CHANGED, nullptr);
 
     // ---- Karte: Backlight-Schalter ----
     lv_obj_t *card_sw = lv_obj_create(scr);
     lv_obj_set_size(card_sw, 200, 150);
-    lv_obj_align_to(card_sw, card_slider, LV_ALIGN_OUT_RIGHT_MID, 20, 0);
+    lv_obj_align_to(card_sw, card_temp, LV_ALIGN_OUT_RIGHT_MID, 20, 0);
     lv_obj_set_style_bg_color(card_sw, lv_color_hex(0x1F2630), 0);
     lv_obj_set_style_radius(card_sw, 12, 0);
     lv_obj_set_style_border_width(card_sw, 0, 0);
