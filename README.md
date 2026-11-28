@@ -1,0 +1,106 @@
+# ESP32-S3-Touch-LCD-4.3 — LVGL-Projekt
+
+PlatformIO-Projekt (Arduino-Framework) für das **Waveshare ESP32-S3-Touch-LCD-4.3 (SKU 25948)**
+mit LVGL v9 als GUI-Framework. Das Board hat ein 4.3"-IPS-Display (800×480, RGB-Interface,
+Controller ST7262) und kapazitives Touch (GT911, 5-Punkt) — beides wird hier direkt
+über die ESP32-S3-eigenen Peripherals (LTDC/esp_lcd + I2C) angesteuert.
+
+## Was das Projekt macht
+
+`src/main.cpp` initialisiert in `setup()`:
+
+1. **I2C-Bus** (GPIO8 = SDA, GPIO9 = SCL, 400 kHz) — wird von IO-Expander und Touch geteilt
+2. **CH422G** (IO-Expander über I2C) — alle IO auf Ausgang, Backlight an
+3. **LCD** — RGB-Panel 800×480 über `esp_lcd_new_rgb_panel()` (esp_lcd), 2 Framebuffer
+   à 800×480×2 B im PSRAM, 16 MHz PCLK, Timing laut Waveshare-Vorgabe
+4. **GT911-Touch** — Reset-Sequenz (TP_RST über CH422G EXIO1, TP_IRQ = GPIO4), I2C-Adresse 0x5D
+5. **LVGL v9** — Display-Flush per `esp_lcd_panel_draw_bitmap()`, Touch per Polling im
+   Indev-Callback, 2 Partial-Puffer à 800×40 Pixel im PSRAM
+
+Die Demo-UI (`src/ui.cpp`) zeigt: Titel, Klick-Button mit Zähler, Slider mit Arc-Anzeige,
+Backlight-Schalter (über CH422G EXIO2/DISP) und Live-Touch-Koordinaten.
+
+## Projektstruktur
+
+```
+├── platformio.ini        Board: esp32-s3-devkitc-1, 16 MB Flash, OPI-PSRAM, lib_deps: lvgl ^9.2
+├── include/
+│   ├── board_config.h    Alle Pins & Timings des Boards (aus dem offiziellen Waveshare-Wiki)
+│   └── lv_conf.h         LVGL-v9-Konfiguration (aktiviert via -DLV_CONF_INCLUDE_SIMPLE)
+└── src/
+    ├── main.cpp          setup()/loop()
+    ├── ch422g.h/.cpp     Minimaler CH422G-Treiber (I2C-Register 0x24 WR_SET / 0x38 WR_IO)
+    ├── display.h/.cpp    RGB-LCD über esp_lcd, Backlight über CH422G
+    ├── gt911.h/.cpp      GT911-Touch-Treiber (Reset-Sequenz, Punkt-Register 0x814E/0x814F)
+    ├── lvgl_port.h/.cpp  LVGL-Portierung: Flush-Callback, Touch-Indev, Tick/Timer
+    └── ui.h/.cpp         Demo-Oberfläche
+```
+
+## Bauen & Flashen
+
+Voraussetzung: [PlatformIO](https://platformio.org/) (`pip install platformio` oder `uv tool install platformio`).
+
+```bash
+cd esp32-s3-touch-lcd-43-lvgl
+pio run -t upload        # baut und flasht (Board per USB-C am PC)
+pio device monitor       # Serielle Konsole (115200 Baud)
+```
+
+Wichtig: Das Board **vor dem Flashen in den Bootloader-Modus bringen**
+(BOOT-Taste halten, RESET drücken, BOOT loslassen) — oder `pio run -t upload` mit
+ gedrücktem BOOT verwenden, falls das automatische Reset über die CH343P-USB-UART
+nicht durchschaltet.
+
+In der Arduino IDE geht es ebenfalls: Projektordner öffnen, Board
+„ESP32S3 Dev Module" wählen, **Flash Size 8MB**, **PSRAM „OPI PSRAM"**,
+Partition Scheme „Default 8MB with spiffs" — Library „lvgl" (v9) installieren
+und `include/lv_conf.h` als `lv_conf.h` in den Library-Pfad legen
+(bzw. `-DLV_CONF_INCLUDE_SIMPLE` mit Include-Pfad auf `include/`).
+
+Erwartete serielle Ausgabe nach dem Boot (115200 Baud, CH343P-Port):
+```
+PSRAM: 8388608 Bytes, Flash: 8388608 Bytes, ...
+CH422G OK (alle IO Ausgänge, Pegel high)
+LCD OK: 800x480 RGB565, 2 Framebuffer im PSRAM
+GT911 gefunden @ 0x5D, Produkt-ID '911', ...
+LVGL 9.6.0 initialisiert (800x480)
+Setup fertig.
+```
+
+## Pin-Übersicht (aus dem Waveshare-Wiki)
+
+| Funktion | Pin |
+|---|---|
+| LCD PCLK / HSYNC / VSYNC / DE | GPIO7 / 46 / 3 / 5 |
+| LCD Daten D0..D15 | GPIO14,38,18,17,10, 39,0,45,48,47,21, 1,2,42,41,40 |
+| Touch IRQ / SDA / SCL | GPIO4 / 8 / 9 |
+| CH422G (I2C): TP_RST=EXIO1, Backlight=EXIO2, LCD_RST=EXIO3, SD_CS=EXIO4, USB_SEL=EXIO5 | I2C-Register 0x24/0x38 |
+
+## Hinweise
+
+- **Flash-Größe 8 MB (wichtig!):** Dieses Board hat lt. Flash-Probe **8 MB Flash** (nicht 16 MB,
+  wie das Wiki für die SKU angibt). In `platformio.ini` müssen **beide** Optionen auf 8MB stehen —
+  `board_build.flash_size = 8MB` (Partitionschema `default_8MB.csv`) **und** `board_upload.flash_size = 8MB`
+  (Flash-Size-Feld im Image-Header). Steht dort 16MB, bricht der Boot mit
+  `spi_flash: Detected size(8192k) smaller than the size in the binary image header(16384k)`
+  und `assert failed: ... init_flash` ab (Reset-Schleife). In der Arduino IDE entsprechend:
+  „ESP32S3 Dev Module", Flash Size **8MB**, PSRAM **„OPI PSRAM“**.
+- **PSRAM:** 8 MB OPI — `board_build.memory_type = qio_opi` wählt die passende sdkconfig/Bootloader-Variante
+  (Flash DIO/QIO 80 MHz + PSRAM OPI). `opi_opi` (Flash DOUT) bootet auf diesem Board nicht zuverlässig.
+- **Linux-Portzugriff:** User muss in der Gruppe `dialout` sein
+  (`sudo usermod -aG dialout $USER` + neu einloggen), sonst `Permission denied` auf /dev/ttyACM*.
+  Kurzfristig reicht `sudo chmod 666 /dev/ttyACM0`. Flashen über den CH343P-UART-Port
+  (`/dev/serial/by-id/usb-1a86_*` — die by-id-Adresse bleibt auch nach Re-Enumerierung
+  (ttyACM0/ttyACM1-Wechsel) stabil), nicht über den nativen USB-Port.
+- **GT911-Touch:** Nach jedem Lesen des Status-Registers (0x814E) **immer** 0x00 schreiben,
+  sonst bleibt INT low und der Chip meldet keine neuen Punkte (Ursache für „Touch tot“).
+  Punktdaten ab 0x814F: x = Bytes 1..2, y = Bytes 3..4. Debug-Ausgabe im Touch-Treiber
+  optional über `-DTOUCH_DEBUG` in `build_flags`.
+
+- **PSRAM:** 8 MB OPI-PSRAM. PlatformIO wählt mit `-DBOARD_HAS_PSRAM` automatisch die
+  `opi_opi`-SDK-Config (CONFIG_SPIRAM_USE_MALLOC → `malloc` landet im PSRAM).
+  LVGL-Puffer und Framebuffer liegen dadurch im PSRAM.
+- **Backlight** hängt nicht an einem GPIO, sondern am CH422G (EXIO2, „DISP", high = an).
+- **Touch-Reset** läuft ebenfalls über den CH422G (EXIO1); INT (GPIO4) wird während des
+  Reset low gezogen, damit der GT911 mit der I2C-Adresse **0x5D** bootet.
+- Tearing: 2 Framebuffer + Bounce-Buffer (10 Zeilen) im DRAM — wie im offiziellen Waveshare-Demo.
