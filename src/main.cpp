@@ -81,5 +81,22 @@ void setup()
 void loop()
 {
     lvgl_port_task();
+
+    // Temperatur vom Nano 33 BLE (I2C-Slave 0x08) lesen und im UI-Slider anzeigen
+    static uint32_t lastTempPoll = 0;
+    if (millis() - lastTempPoll >= 500) {
+        lastTempPoll = millis();
+        if (Wire.requestFrom(NANO_I2C_ADDR, (uint8_t)2) == 2) {
+            uint8_t lo = Wire.read();
+            uint8_t hi = Wire.read();
+            int16_t raw = (int16_t)((uint16_t)lo | ((uint16_t)hi << 8));
+            float t = raw / 10.0f;
+            ui_set_temperature(t);
+            Serial.printf("Nano 0x%02X: Temperatur %.1f C (raw %d)\n", NANO_I2C_ADDR, t, raw);
+        } else {
+            Serial.printf("Nano 0x%02X: keine Antwort auf requestFrom\n", NANO_I2C_ADDR);
+        }
+    }
+
     delay(2);
 }

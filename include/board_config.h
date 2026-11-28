@@ -12,10 +12,14 @@
  */
 #pragma once
 
-// ---------------- I2C-Bus (Touch GT911 + IO-Expander CH422G) ----------------
+// ---------------- I2C-Bus (Touch GT911 + IO-Expander CH422G + Nano 33 BLE) ----------------
 #define I2C_SDA_PIN        8
 #define I2C_SCL_PIN        9
 #define I2C_CLK_HZ         400000
+
+// Arduino Nano 33 BLE Sense als I2C-Slave am selben Bus.
+// Antwortet auf requestFrom(0x08, 2) mit int16 little-endian = Temperatur * 10 (0,1 °C).
+#define NANO_I2C_ADDR      0x08
 
 // ---------------- LCD (RGB-Interface, 16 Bit RGB565) ----------------
 #define LCD_HOR_RES        800
