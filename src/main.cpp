@@ -45,8 +45,8 @@ void setup()
     Serial.println("\n=== ESP32-S3-Touch-LCD-4.3 LVGL Demo ===");
 
     // PSRAM-Check (Board hat 8 MB OPI-PSRAM — ohne PSRAM schlägt die Puffer-Allokation fehl)
-    Serial.printf("PSRAM: %u Bytes, Flash: %u Bytes, Heap frei: %u Bytes\n",
-                  ESP.getPsramSize(), ESP.getFlashChipSize(), ESP.getFreeHeap());
+    Serial.printf("PSRAM: %lu Bytes, Flash: %lu Bytes, Heap frei: %lu Bytes\n",
+                  (unsigned long)ESP.getPsramSize(), (unsigned long)ESP.getFlashChipSize(), (unsigned long)ESP.getFreeHeap());
 
     // 1. I2C für CH422G + GT911
     Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);

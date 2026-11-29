@@ -31,7 +31,7 @@ static void set_temp_widgets(int32_t tenths)
     if (tenths > TEMP_SLIDER_MAX) tenths = TEMP_SLIDER_MAX;
     lv_slider_set_value(objects.temp_slider, tenths, LV_ANIM_OFF);
     lv_arc_set_value(objects.temp_arc, tenths);
-    lv_label_set_text_fmt(objects.temp_label, "%d.%d °C", tenths / 10, abs(tenths % 10));
+    lv_label_set_text_fmt(objects.temp_label, "%d.%d °C", (int)(tenths / 10), (int)abs(tenths % 10));
 }
 
 static void temp_slider_event_cb(lv_event_t *e)

@@ -339,8 +339,8 @@
                 {
                   "objID": "67b82449-b794-4c22-97f7-0bd35c9c6949",
                   "type": "LVGLLabelWidget",
-                  "left": 74,
-                  "top": 117,
+                  "left": 57,
+                  "top": 40,
                   "width": 66,
                   "height": 18,
                   "customInputs": [],
@@ -408,8 +408,8 @@
               "containerVersion": 1,
               "objID": "acedaf9f-b659-44c1-b0d2-8a97c5169dfb",
               "type": "LVGLContainerWidget",
-              "left": 286,
-              "top": 75,
+              "left": 285,
+              "top": 93,
               "width": 499,
               "height": 172,
               "customInputs": [],
@@ -431,8 +431,8 @@
                 {
                   "objID": "ccc52070-6d4c-4e34-a235-7ecae91cfd13",
                   "type": "LVGLLabelWidget",
-                  "left": 157,
-                  "top": -20,
+                  "left": 108,
+                  "top": -12,
                   "width": 215,
                   "height": 18,
                   "customInputs": [],
@@ -501,8 +501,8 @@
                     {
                       "objID": "eacea0dd-8185-4330-adca-bece2e8db7de",
                       "type": "LVGLLabelWidget",
-                      "left": 0,
-                      "top": 23,
+                      "left": 121,
+                      "top": -15,
                       "width": 80,
                       "height": 57,
                       "customInputs": [],
@@ -532,7 +532,8 @@
                         "definition": {
                           "MAIN": {
                             "DEFAULT": {
-                              "text_align": "CENTER"
+                              "text_align": "CENTER",
+                              "text_color": "#2196f3"
                             }
                           }
                         }
@@ -602,7 +603,14 @@
                   "disabledStateType": "literal",
                   "states": "",
                   "localStyles": {
-                    "objID": "b33e1748-810b-4c81-993e-25ebf47d3ea3"
+                    "objID": "b33e1748-810b-4c81-993e-25ebf47d3ea3",
+                    "definition": {
+                      "MAIN": {
+                        "DEFAULT": {
+                          "text_color": "#2196f3"
+                        }
+                      }
+                    }
                   },
                   "groupIndex": 0,
                   "min": -200,

@@ -51,6 +51,24 @@ Die Oberfläche liegt als LVGL-Projekt in **`esp32-s3-touch-lcd-43-gui.eez-proje
    Projektordner unter `src/eez_ui/` (überschreibt die Seed-Dateien).
 4. Firmware neu bauen/flashen: `pio run -t upload`.
 
+**Achtung:** In `src/eez_ui/` liegen ausschließlich generierte Dateien — EEZ Studio
+überschreibt bei jedem Build genau die 11 Dateien aus `.eez-project-build`
+(screens.c/h, ui.c/h, images.c/h, fonts.h, styles.c/h, actions.h, vars.h).
+Keine eigenen Dateien dort ablegen (z. B. kein `fonts.c` — das `fonts[]`-Array
+liegt bei EEZ in `screens.c`; eine zusätzliche Definition führte zu
+`multiple definition of 'fonts'` beim Linken). Die Warnungen des generierten
+Codes (`lv_obj_remove_flag` deprecated, `getLvglImageByName` ungenutzt) werden
+über `-Wno-deprecated-declarations -Wno-unused-function` in `platformio.ini`
+abgeschaltet.
+
+**Pitfall `ui.c`:** Die Datei `ui.c` wird 1:1 aus dem Template erzeugt, das in
+der `.eez-project`-Datei unter `settings.build.files` (Eintrag `ui.c`) steht.
+Das offizielle EEZ-Template vergisst dort `#include <string.h>` (EEZ fügt es
+automatisch nur `screens.c` hinzu) — mit GCC 14 ist die implizite Deklaration
+von `strcmp` ein harter Fehler. Deshalb ist das Template im Projekt bereits um
+`#include <string.h>` ergänzt; beim Neuanlegen eines Projekts aufpassen, dass
+dies nicht verloren geht.
+
 **Wichtig für das Zusammenspiel mit der Firmware:** Jedes Widget, das die
 Firmware ansprechen soll, braucht in EEZ Studio eine eindeutige **Object ID**
 (Property „identifier", z. B. `temp_slider`). Der generierte Code stellt alle
