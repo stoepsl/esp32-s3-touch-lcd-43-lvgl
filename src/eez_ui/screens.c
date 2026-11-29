@@ -124,18 +124,16 @@ void create_screen_main() {
                     lv_arc_set_bg_start_angle(obj, 0);
                     lv_arc_set_bg_end_angle(obj, 270);
                     lv_arc_set_rotation(obj, 135);
-                    {
-                        lv_obj_t *parent_obj = obj;
-                        {
-                            // temp_label
-                            lv_obj_t *obj = lv_label_create(parent_obj);
-                            objects.temp_label = obj;
-                            lv_obj_set_pos(obj, -303, -48);
-                            lv_obj_set_size(obj, 80, 53);
-                            lv_obj_set_style_text_color(obj, lv_color_hex(0xffffff), LV_PART_MAIN | LV_STATE_DEFAULT);
-                            lv_label_set_text_static(obj, "--.- °C");
-                        }
-                    }
+                }
+                {
+                    // temp_label (child der Karte, nicht des Arc -> nicht geclippt)
+                    lv_obj_t *obj = lv_label_create(parent_obj);
+                    objects.temp_label = obj;
+                    lv_obj_set_pos(obj, 136, 43);
+                    lv_obj_set_size(obj, 80, 70);
+                    lv_obj_set_style_text_color(obj, lv_color_hex(0xffffff), LV_PART_MAIN | LV_STATE_DEFAULT);
+                    lv_obj_set_style_text_align(obj, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
+                    lv_label_set_text_static(obj, "--.- °C");
                 }
                 {
                     // temp_slider

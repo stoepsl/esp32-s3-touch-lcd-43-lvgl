@@ -51,6 +51,13 @@ static void backlight_switch_cb(lv_event_t *e)
     lv_obj_t *sw = lv_event_get_target_obj(e);
     bool on = lv_obj_has_state(sw, LV_STATE_CHECKED);
     s_display->backlight(on);
+    if (on) {
+        // EXIO2 (DISP) low versetzt das ST7262 in Standby: Die Frames während
+        // der Backlight-Aus-Phase wurden nicht ins Panel-GRAM übernommen.
+        // Beim Einschalten komplettes Neuzeichnen anstoßen, sonst bleiben
+        // Stale-/Mischbilder (LVGL zeichnet sonst nur geänderte Bereiche neu).
+        lv_obj_invalidate(lv_screen_active());
+    }
 }
 
 // ---------- Live-Touch-Anzeige ----------
