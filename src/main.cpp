@@ -81,6 +81,7 @@ void setup()
 void loop()
 {
     lvgl_port_task();
+    ui_task();   // Tick der EEZ-Studio-GUI (src/eez_ui)
 
     // Temperatur vom Nano 33 BLE (I2C-Slave 0x08) lesen und im UI-Slider anzeigen
     static uint32_t lastTempPoll = 0;

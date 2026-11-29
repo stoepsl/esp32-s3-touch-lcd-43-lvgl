@@ -17,13 +17,15 @@ Controller ST7262) und kapazitives Touch (GT911, 5-Punkt) — beides wird hier d
 5. **LVGL v9** — Display-Flush per `esp_lcd_panel_draw_bitmap()`, Touch per Polling im
    Indev-Callback, 2 Partial-Puffer à 800×40 Pixel im PSRAM
 
-Die Demo-UI (`src/ui.cpp`) zeigt: Titel, Klick-Button mit Zähler, Slider mit Arc-Anzeige,
+Die Demo-UI (in EEZ Studio bearbeitet, generiert nach `src/eez_ui/`, Glue in `src/ui.cpp`)
+zeigt: Titel, Klick-Button mit Zähler, Slider mit Arc-Anzeige (Temperatur vom Nano 33 BLE),
 Backlight-Schalter (über CH422G EXIO2/DISP) und Live-Touch-Koordinaten.
 
 ## Projektstruktur
 
 ```
-├── platformio.ini        Board: esp32-s3-devkitc-1, 16 MB Flash, OPI-PSRAM, lib_deps: lvgl ^9.2
+├── esp32-s3-touch-lcd-43-gui.eez-project   EEZ-Studio-Projekt (LVGL 9, 800x480) — GUI hier bearbeiten
+├── platformio.ini        Board: esp32-s3-devkitc-1, 8 MB Flash, OPI-PSRAM, lib_deps: lvgl ^9.2
 ├── include/
 │   ├── board_config.h    Alle Pins & Timings des Boards (aus dem offiziellen Waveshare-Wiki)
 │   └── lv_conf.h         LVGL-v9-Konfiguration (aktiviert via -DLV_CONF_INCLUDE_SIMPLE)
@@ -33,8 +35,36 @@ Backlight-Schalter (über CH422G EXIO2/DISP) und Live-Touch-Koordinaten.
     ├── display.h/.cpp    RGB-LCD über esp_lcd, Backlight über CH422G
     ├── gt911.h/.cpp      GT911-Touch-Treiber (Reset-Sequenz, Punkt-Register 0x814E/0x814F)
     ├── lvgl_port.h/.cpp  LVGL-Portierung: Flush-Callback, Touch-Indev, Tick/Timer
-    └── ui.h/.cpp         Demo-Oberfläche
+    ├── ui.h/.cpp         Glue: ruft ui_init() aus src/eez_ui auf und verdrahtet Events
+    └── eez_ui/           VON EEZ STUDIO GENERIERT (ui.c/h, screens.c/h, ...) — nicht per Hand editieren
 ```
+
+## GUI mit EEZ Studio bearbeiten
+
+Die Oberfläche liegt als LVGL-Projekt in **`esp32-s3-touch-lcd-43-gui.eez-project`**
+(Projekt-Typ „LVGL", 800×480, LVGL 9.x, Zielfolder `src\eez_ui`).
+
+1. [EEZ Studio](https://github.com/eez-open/studio) installieren und die Datei
+   `esp32-s3-touch-lcd-43-gui.eez-project` öffnen ( Doppelklick / File → Open ).
+2. GUI im Editor anpassen (Widgets, Styles, Positionen). Projekt speichern.
+3. In EEZ Studio **Build** drücken — der generierte C-Code landet im
+   Projektordner unter `src/eez_ui/` (überschreibt die Seed-Dateien).
+4. Firmware neu bauen/flashen: `pio run -t upload`.
+
+**Wichtig für das Zusammenspiel mit der Firmware:** Jedes Widget, das die
+Firmware ansprechen soll, braucht in EEZ Studio eine eindeutige **Object ID**
+(Property „identifier", z. B. `temp_slider`). Der generierte Code stellt alle
+Widgets als Felder des globalen Structs `objects` bereit (`screens.h`):
+`objects.temp_slider`, `objects.btn`, `objects.touch_label`, ... In
+`src/ui.cpp` werden darüber die Events verdrahtet (Button-Zähler,
+Temperatur-Slider, Backlight-Switch, Touch-Anzeige) und `ui_set_temperature()`
+befüllt Slider/Arc/Label. `main.cpp` ruft `ui_init()` (über `build_demo_ui()`)
+und in `loop()` `ui_task()` (= `ui_tick()`).
+
+ Beim Umbenennen/Löschen von Object-IDs denkt der EEZ-Build die `objects`-Felder
+ automatisch mit — `src/ui.cpp` muss dann nur angepasst werden, wenn sich die
+ Namen der verwendeten IDs ändern. Feldnamen in EEZ sind lowercase_underscore
+ (z. B. `backlight_switch`).
 
 ## Bauen & Flashen
 
