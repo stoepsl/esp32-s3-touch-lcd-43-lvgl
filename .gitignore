@@ -1,4 +1,5 @@
 .pio/
 .vscode/
-# Build-Artefakt, das EEZ Studio in den Zielordner schreibt
+# Build-Artefakte, die EEZ Studio schreibt
 src/eez_ui/.eez-project-build
+*-ui-state

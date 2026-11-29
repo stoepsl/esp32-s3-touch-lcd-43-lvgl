@@ -10,6 +10,10 @@
 #define LV_CONF_H
 
 #include <stdint.h>
+/* Der von EEZ Studio generierte Code (src/eez_ui/ui.c) nutzt strcmp, ohne selbst
+ * <string.h> einzubinden (Template-Luecke, GCC 14: implizite Deklaration = Fehler).
+ * Ueber lv_conf.h (kommt vor jedem lvgl.h-include) string.h mitliefern. */
+#include <string.h>
 
 /*====================
    COLOR SETTINGS

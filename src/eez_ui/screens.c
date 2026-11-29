@@ -95,7 +95,7 @@ void create_screen_main() {
             // card_temp
             lv_obj_t *obj = lv_obj_create(parent_obj);
             objects.card_temp = obj;
-            lv_obj_set_pos(obj, 285, 93);
+            lv_obj_set_pos(obj, 295, 115);
             lv_obj_set_size(obj, 499, 172);
             lv_obj_set_style_bg_color(obj, lv_color_hex(0x1f2630), LV_PART_MAIN | LV_STATE_DEFAULT);
             lv_obj_set_style_bg_opa(obj, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -130,10 +130,9 @@ void create_screen_main() {
                             // temp_label
                             lv_obj_t *obj = lv_label_create(parent_obj);
                             objects.temp_label = obj;
-                            lv_obj_set_pos(obj, 121, -15);
-                            lv_obj_set_size(obj, 80, 57);
-                            lv_obj_set_style_text_align(obj, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
-                            lv_obj_set_style_text_color(obj, lv_color_hex(0x2196f3), LV_PART_MAIN | LV_STATE_DEFAULT);
+                            lv_obj_set_pos(obj, -303, -48);
+                            lv_obj_set_size(obj, 80, 53);
+                            lv_obj_set_style_text_color(obj, lv_color_hex(0xffffff), LV_PART_MAIN | LV_STATE_DEFAULT);
                             lv_label_set_text_static(obj, "--.- °C");
                         }
                     }

@@ -61,13 +61,15 @@ Codes (`lv_obj_remove_flag` deprecated, `getLvglImageByName` ungenutzt) werden
 über `-Wno-deprecated-declarations -Wno-unused-function` in `platformio.ini`
 abgeschaltet.
 
-**Pitfall `ui.c`:** Die Datei `ui.c` wird 1:1 aus dem Template erzeugt, das in
-der `.eez-project`-Datei unter `settings.build.files` (Eintrag `ui.c`) steht.
-Das offizielle EEZ-Template vergisst dort `#include <string.h>` (EEZ fügt es
-automatisch nur `screens.c` hinzu) — mit GCC 14 ist die implizite Deklaration
-von `strcmp` ein harter Fehler. Deshalb ist das Template im Projekt bereits um
-`#include <string.h>` ergänzt; beim Neuanlegen eines Projekts aufpassen, dass
-dies nicht verloren geht.
+**Pitfall `ui.c` / `strcmp`:** Die Datei `ui.c` wird 1:1 aus dem Template erzeugt,
+das in der `.eez-project`-Datei unter `settings.build.files` (Eintrag `ui.c`)
+steht. Das offizielle EEZ-Template vergisst dort `#include <string.h>` (EEZ fügt
+es automatisch nur `screens.c` hinzu) — mit GCC 14 ist die implizite Deklaration
+von `strcmp` ein harter Fehler, und EEZ Studio überschreibt das Template beim
+Speichern ggf. wieder. Dauerhafte Lösung liegt deshalb in `include/lv_conf.h`:
+Dort wird `<string.h>` mit-inkludiert (lv_conf.h wird vor jedem `lvgl.h`-Include
+gezogen, und der generierte Code inkludiert `lvgl.h`). Das ui.c-Template im
+Projekt ist zusätzlich gepatcht, schadet aber nicht, wenn EEZ es zurücksetzt.
 
 **Wichtig für das Zusammenspiel mit der Firmware:** Jedes Widget, das die
 Firmware ansprechen soll, braucht in EEZ Studio eine eindeutige **Object ID**
