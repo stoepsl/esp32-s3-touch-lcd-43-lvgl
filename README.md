@@ -1,9 +1,12 @@
-# ESP32-S3-Touch-LCD-4.3 — LVGL-Projekt
+# ESP32-S3-Touch-LCD-4.3 — LVGL-Projekt mit Arduino Nano BLE 33 als i2c-Slave
 
 PlatformIO-Projekt (Arduino-Framework) für das **Waveshare ESP32-S3-Touch-LCD-4.3 (SKU 25948)**
 mit LVGL v9 als GUI-Framework. Das Board hat ein 4.3"-IPS-Display (800×480, RGB-Interface,
 Controller ST7262) und kapazitives Touch (GT911, 5-Punkt) — beides wird hier direkt
-über die ESP32-S3-eigenen Peripherals (LTDC/esp_lcd + I2C) angesteuert.
+über die ESP32-S3-eigenen Peripherals (LTDC/esp_lcd + I2C) angesteuert. 
+Vom Display wird per i2c die Temperatur alle 500ms gelesen und auf dem Display angezeigt.
+Das Projekt ist mit Mistral Vibe gecodet. 
+
 
 ## Was das Projekt macht
 
