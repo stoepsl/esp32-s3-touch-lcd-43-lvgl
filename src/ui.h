@@ -12,7 +12,7 @@ class GT911;
 // und verdrahtet die Events an den generierten Objekten (objects.*).
 void build_demo_ui(Display *disp, GT911 *tp);
 
-// Aktualisiert den Temperatur-Slider (Wert in °C, Anzeigebereich -20..+40 °C).
+// Aktualisiert Temperatur-Slider und -Label (Wert in °C, Bereich -20..+40 °C).
 void ui_set_temperature(float temp_c);
 
 // In loop() aufrufen: Tick des EEZ-generierten Codes (ui_tick()).

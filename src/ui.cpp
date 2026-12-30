@@ -1,24 +1,14 @@
 #include "ui.h"
 #include "display.h"
-#include "gt911.h"
-#include "lvgl_port.h"
-#include "board_config.h"
 #include "lvgl.h"
 
 // Von EEZ Studio generiert (esp32-s3-touch-lcd-43-gui.eez-project -> src/eez_ui):
 // objects.<identifier> je Widget, ui_init()/ui_tick()/loadScreen().
+// Vorhandene Objekte siehe screens.h (main, title, card_temp, temp_title,
+// temp_label, temp_slider, card_sw, backlight_switch).
 #include "eez_ui/ui.h"
 
 static Display *s_display = nullptr;
-
-// ---------- Button mit Klick-Zähler ----------
-static void btn_event_cb(lv_event_t *e)
-{
-    lv_obj_t *label = (lv_obj_t *)lv_event_get_user_data(e);
-    static int clicks = 0;
-    clicks++;
-    lv_label_set_text_fmt(label, "Klicks: %d", clicks);
-}
 
 // ---------- Temperatur-Slider (Werte vom Nano 33 BLE per I2C) ----------
 // Bereich -20,0..+40,0 °C in 0,1-°C-Schritten (int32 in Zehnteln)
@@ -30,7 +20,6 @@ static void set_temp_widgets(int32_t tenths)
     if (tenths < TEMP_SLIDER_MIN) tenths = TEMP_SLIDER_MIN;
     if (tenths > TEMP_SLIDER_MAX) tenths = TEMP_SLIDER_MAX;
     lv_slider_set_value(objects.temp_slider, tenths, LV_ANIM_OFF);
-    lv_arc_set_value(objects.temp_arc, tenths);
     lv_label_set_text_fmt(objects.temp_label, "%d.%d °C", (int)(tenths / 10), (int)abs(tenths % 10));
 }
 
@@ -60,17 +49,6 @@ static void backlight_switch_cb(lv_event_t *e)
     }
 }
 
-// ---------- Live-Touch-Anzeige ----------
-static void touch_label_timer_cb(lv_timer_t *t)
-{
-    (void)t;
-    if (g_touch_point.pressed) {
-        lv_label_set_text_fmt(objects.touch_label, "Touch: x = %d, y = %d", g_touch_point.x, g_touch_point.y);
-    } else {
-        lv_label_set_text(objects.touch_label, "Touch: keine Berührung");
-    }
-}
-
 void build_demo_ui(Display *disp, GT911 *tp)
 {
     (void)tp;
@@ -80,11 +58,8 @@ void build_demo_ui(Display *disp, GT911 *tp)
     ui_init();
 
     // Events an die EEZ-generierten Objekte hängen
-    lv_obj_add_event_cb(objects.btn, btn_event_cb, LV_EVENT_CLICKED, objects.count_label);
     lv_obj_add_event_cb(objects.temp_slider, temp_slider_event_cb, LV_EVENT_VALUE_CHANGED, nullptr);
     lv_obj_add_event_cb(objects.backlight_switch, backlight_switch_cb, LV_EVENT_VALUE_CHANGED, nullptr);
-
-    lv_timer_create(touch_label_timer_cb, 100, nullptr);
 }
 
 void ui_task()

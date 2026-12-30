@@ -18,8 +18,11 @@
 #define I2C_CLK_HZ         400000
 
 // Arduino Nano 33 BLE Sense als I2C-Slave am selben Bus.
-// Antwortet auf requestFrom(0x08, 2) mit int16 little-endian = Temperatur * 10 (0,1 °C).
+// Antwortet auf requestFrom(0x08, 3) mit 3 Bytes:
+//   [0..1] int16 little-endian = Temperatur * 10 (0,1 °C), [2] = LED-Zustand (0/1)
 #define NANO_I2C_ADDR      0x08
+// Kommando-Bytes an den Nano (Write): 0x01 = LED (LED_BUILTIN) umschalten
+#define NANO_CMD_TOGGLE_LED 0x01
 
 // ---------------- LCD (RGB-Interface, 16 Bit RGB565) ----------------
 #define LCD_HOR_RES        800

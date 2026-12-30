@@ -5,8 +5,9 @@
  * der externe I2C-Bus auf A4(SDA)/A5(SCL) (Wire) ist frei fuer den Slave.
  *
  * Protokoll (Master = ESP32-S3-Display, Bus GPIO8/9):
- *   Master: requestFrom(0x08, 2)
- *   Slave:  antwortet mit 2 Bytes int16 little-endian = Temperatur * 10 (0,1 °C)
+ *   Master: requestFrom(0x08, 3)
+ *   Slave:  3 Bytes: int16 little-endian Temperatur * 10 (0,1 °C) + 1 Byte LED-Zustand (0/1)
+ *   Master: write(0x01) = Kommando TOGGLE_LED
  *
  * Wiring zum Waveshare ESP32-S3-Touch-LCD-4.3:
  *   Nano A4 (SDA) -> GPIO8,  Nano A5 (SCL) -> GPIO9,  GND -> GND
@@ -19,21 +20,30 @@
 
 static volatile int16_t s_tempTenths = 0; // Temperatur in 0,1 °C
 static bool s_htsOk = false;
+static bool s_ledOn = false;
 
-// Master liest 2 Bytes: int16 little-endian, Wert = Temperatur * 10
+// Master liest 3 Bytes: int16 LE Temperatur * 10 + 1 Byte LED-Zustand
 static void onRequestHandler()
 {
     uint16_t raw = (uint16_t)s_tempTenths;
     Wire.write((uint8_t)(raw & 0xFF));
     Wire.write((uint8_t)(raw >> 8));
+    Wire.write((uint8_t)(s_ledOn ? 1 : 0));
 }
 
-// Master schreibt (Kommando-Byte) -> verwerfen
+// Master schreibt Kommando-Byte: 0x01 = LED (LED_BUILTIN) umschalten
+#define CMD_TOGGLE_LED 0x01
 static void onReceiveHandler(int numBytes)
 {
     (void)numBytes;
     while (Wire.available()) {
-        (void)Wire.read();
+        uint8_t cmd = Wire.read();
+        if (cmd == CMD_TOGGLE_LED) {
+            s_ledOn = !s_ledOn;
+            digitalWrite(LED_BUILTIN, s_ledOn ? HIGH : LOW);
+            Serial.print("I2C cmd 0x01: LED -> ");
+            Serial.println(s_ledOn ? "AN" : "AUS");
+        }
     }
 }
 
@@ -41,7 +51,10 @@ void setup()
 {
     Serial.begin(115200);
     delay(300);
-    Serial.println("\n=== Nano 33 BLE Sense: I2C-Slave (Temp) ===");
+    Serial.println("\n=== Nano 33 BLE Sense: I2C-Slave (Temp + LED) ===");
+
+    pinMode(LED_BUILTIN, OUTPUT);
+    digitalWrite(LED_BUILTIN, LOW);
 
     s_htsOk = HTS.begin();
     Serial.println(s_htsOk ? "HTS221 OK (Wire1, interner Sensor-Bus)"
