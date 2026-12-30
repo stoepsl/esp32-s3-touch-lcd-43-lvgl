@@ -74,6 +74,11 @@ Dort wird `<string.h>` mit-inkludiert (lv_conf.h wird vor jedem `lvgl.h`-Include
 gezogen, und der generierte Code inkludiert `lvgl.h`). Das ui.c-Template im
 Projekt ist zusätzlich gepatcht, schadet aber nicht, wenn EEZ es zurücksetzt.
 
+**Seitenaufbau:** Seite „Main" enthält ein **Tabview** (Tabs: `Main`, `Lage`,
+`Tank`, `Konfig`, Tab-Leiste oben, 40 px). Der bisherige Inhalt liegt im Tab
+`Main`; die übrigen Tabs sind leer zum Weitergestalten. Neue Tabs in EEZ
+Studio als Kind des Tabview-Widgets anlegen (Widget „Tab“, `tabName` = Beschriftung).
+
 **Wichtig für das Zusammenspiel mit der Firmware:** Jedes Widget, das die
 Firmware ansprechen soll, braucht in EEZ Studio eine eindeutige **Object ID**
 (Property „identifier", z. B. `temp_slider`). Der generierte Code stellt alle
