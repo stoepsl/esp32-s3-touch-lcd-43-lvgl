@@ -79,6 +79,41 @@ Projekt ist zusätzlich gepatcht, schadet aber nicht, wenn EEZ es zurücksetzt.
 `Main`; die übrigen Tabs sind leer zum Weitergestalten. Neue Tabs in EEZ
 Studio als Kind des Tabview-Widgets anlegen (Widget „Tab“, `tabName` = Beschriftung).
 
+**Tab „Tank“: Wassertank (code-erzeugt, nicht in EEZ Studio):** Der Tank auf
+dem Tab `Tank` wird komplett in `src/ui.cpp` (`tank_ui_create()`) als Kind von
+`objects.tab_tank` erzeugt — nicht im EEZ-Projekt. Grund: Wasserstand und
+Schwappen müssen pro Frame neu gezeichnet werden (Custom-Draw auf
+`LV_EVENT_DRAW_MAIN` mit `lv_draw_rect`/`lv_draw_line`),
+das kann EEZ Studio nicht abbilden. Die Darstellung überlebt deshalb auch einen
+neu generierten `screens.c`, solange die Object-ID `tab_tank` besteht.
+Dargestellt ist ein Tank mit Skala (0/50/100 %), Füllstands- und Neigungsanzeige.
+Startwert: **50 % Füllstand**. Bis echte Sensordaten eintreffen, läuft eine
+**Demo-Animation**: Eine Feder-Dämpfer-Physik lässt die Wasseroberfläche mit
+Überschwingen zur Seite kippen (simulierte Bewegung des Arduino).
+Die Oberfläche trägt zusätzlich **Wellen**: zwei gegenläufig laufende
+Sinuswellen (λ ≈ 120 px und 67 px), gezeichnet als 3-px-Wassersäulen plus
+glatte Oberflächen-Polylinie. Die Amplitude koppelt an das Schwapp-Tempo
+(Neigungsgeschwindigkeit): bei Bewegung bis zu 9 px, in Ruhe 1,5 px
+Grund-Kräuseln — echte Lagedaten über `ui_set_tank_motion()` erzeugen so
+automatisch passende Wellen.
+Schnittstellen für die realen Daten (später aus `main.cpp` aufzurufen):
+
+- `ui_set_tank_level(percent)` — Füllstand 0..100 % (weiche Nachführung)
+- `ui_set_tank_motion(roll_deg, pitch_deg)` — Roll-Winkel steuert das
+  Schwappen (+ = rechts tiefer, auf ±15° begrenzt); der erste Aufruf
+  deaktiviert die Demo-Animation und blendet den Hinweis „(Demo-Werte)" aus.
+  `pitch_deg` ist reserviert (die 2D-Seitenansicht zeigt nur eine Kippachse).
+
+Geplant: I2C-Protokoll mit dem Nano 33 BLE erweitern (aktuell 3 Bytes:
+Temperatur lo/hi + LED) um Füllstand und Lage (z. B. 8 Bytes: + Füllstand in %,
+Roll lo/hi, Pitch lo/hi in 0,1°), dann in `main.cpp` die beiden Funktionen
+aufrufen. Dazu muss auch die Slave-Firmware in `nano-i2c-slave/` angepasst werden.
+
+**Achtung, Stand 30.12.2026:** `esp32-s3-touch-lcd-43-gui.eez-project` und
+`src/eez_ui/screens.c` sind auseinander gelaufen (JSON neuer als der letzte
+EEZ-Build, u. a. andere Positionen auf dem Tab `Main`). Der nächste
+**Build in EEZ Studio** übernimmt das JSON-Layout und überschreibt `screens.c`.
+
 **Wichtig für das Zusammenspiel mit der Firmware:** Jedes Widget, das die
 Firmware ansprechen soll, braucht in EEZ Studio eine eindeutige **Object ID**
 (Property „identifier", z. B. `temp_slider`). Der generierte Code stellt alle

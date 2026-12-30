@@ -15,5 +15,15 @@ void build_demo_ui(Display *disp, GT911 *tp);
 // Aktualisiert Temperatur-Slider und -Label (Wert in °C, Bereich -20..+40 °C).
 void ui_set_temperature(float temp_c);
 
+// Wassertank (Tab "Tank", code-erzeugt in ui.cpp):
+// Füllstand in % (0..100) setzen — später aus den realen Daten des Arduino.
+void ui_set_tank_level(float percent);
+
+// Lagedaten des Arduino: Roll-Winkel in Grad steuert das Schwappen der
+// Wasseroberfläche (+ = rechts tiefer, auf ±15° begrenzt). Der erste Aufruf
+// deaktiviert die Demo-Animation. pitch_deg ist reserviert (2D-Seitenansicht
+// zeigt nur eine Kippachse).
+void ui_set_tank_motion(float roll_deg, float pitch_deg);
+
 // In loop() aufrufen: Tick des EEZ-generierten Codes (ui_tick()).
 void ui_task();

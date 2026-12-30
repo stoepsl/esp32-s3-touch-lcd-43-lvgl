@@ -1,11 +1,13 @@
 #include "ui.h"
 #include "display.h"
 #include "lvgl.h"
+#include <Arduino.h>
 
 // Von EEZ Studio generiert (esp32-s3-touch-lcd-43-gui.eez-project -> src/eez_ui):
 // objects.<identifier> je Widget, ui_init()/ui_tick()/loadScreen().
-// Vorhandene Objekte siehe screens.h (main, title, card_temp, temp_title,
-// temp_label, temp_slider, card_sw, backlight_switch).
+// Vorhandene Objekte siehe screens.h (main, tabview, tab_main, tab_lage,
+// tab_tank, tab_konfig, title, card_temp, temp_title, temp_label,
+// temp_slider, card_sw, backlight_switch).
 #include "eez_ui/ui.h"
 
 static Display *s_display = nullptr;
@@ -49,6 +51,239 @@ static void backlight_switch_cb(lv_event_t *e)
     }
 }
 
+// ---------- Wassertank (Tab "Tank") ----------
+// Die Tank-Widgets entstehen hier im Code (nicht in EEZ Studio), weil
+// Wasserstand und Schwappen pro Frame neu gezeichnet werden müssen.
+// Eltern-Objekt ist objects.tab_tank aus dem EEZ-generierten Code — die
+// Darstellung überlebt so auch ein neu generiertes screens.c, solange die
+// Object-ID "tab_tank" im EEZ-Projekt besteht.
+// Später liefern ui_set_tank_level()/ui_set_tank_motion() die realen Daten
+// des Arduino (Füllstand + Lagesensoren); bis dahin läuft eine Demo-Animation.
+
+#define TANK_FRAME_X       260
+#define TANK_FRAME_Y       70
+#define TANK_FRAME_W       240
+#define TANK_FRAME_H       280
+#define TANK_BORDER        3
+#define TANK_MAX_TILT_DEG  15.0f  // begrenzter Oberflächen-Winkel
+#define TANK_SPRING_K      0.10f  // Federkonstante pro Update (~30 Hz)
+#define TANK_SPRING_D      0.15f  // Dämpfung pro Update (~30 Hz)
+#define TANK_WAVE_STRIP    3      // Breite eines Wassersäulen-Streifens in px
+#define TANK_WAVE_BASE     1.5f   // Grundamplitude in px (Kräuseln in Ruhe)
+#define TANK_WAVE_GAIN     10.0f  // px Amplitude pro (Grad/Update) Schwapp-Tempo
+#define TANK_WAVE_MAX      9.0f   // Amplituden-Begrenzung in px
+#define TANK_WAVE_K1       0.0524f // Wellenzahl 2π/120 px
+#define TANK_WAVE_K2       0.0938f // Wellenzahl 2π/67 px
+
+static lv_obj_t *s_tank_water = nullptr;
+static lv_obj_t *s_tank_level_value = nullptr;
+static lv_obj_t *s_tank_tilt_value = nullptr;
+static lv_obj_t *s_tank_demo_hint = nullptr;
+
+static float s_fill = 50.0f;        // geglätteter Füllstand in %
+static float s_fill_target = 50.0f;
+static float s_tilt = 0.0f;         // Oberflächen-Winkel in Grad (+ = rechts tiefer)
+static float s_tilt_vel = 0.0f;
+static float s_tilt_target = 0.0f;
+static bool s_tank_demo = true;     // Demo-Schwappen, bis echte Lagedaten eintreffen
+static float s_wave_amp = TANK_WAVE_BASE;  // aktuelle Wellenamplitude in px
+static float s_wave_phase1 = 0.0f;  // Phase Welle 1 (läuft nach rechts)
+static float s_wave_phase2 = 0.0f;  // Phase Welle 2 (läuft nach links)
+
+static lv_obj_t *tank_label(lv_obj_t *parent, const char *txt, int32_t x, int32_t y,
+                            const lv_font_t *font, uint32_t color)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    lv_label_set_text(l, txt);
+    lv_obj_set_pos(l, x, y);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    return l;
+}
+
+// Oberflächenhöhe (absolute y-Koordinate) an Position xrel (0..w) im Tank:
+// Neigungs-Gerade + zwei gegenläufig laufende Sinuswellen, auf den Tank
+// begrenzt (vereinfacht: kein Überlaufen simuliert).
+static float tank_surface_y(const lv_area_t *coords, float xrel)
+{
+    int32_t w = coords->x2 - coords->x1 + 1;
+    int32_t h = coords->y2 - coords->y1 + 1;
+    float base = coords->y2 - (s_fill / 100.0f) * h
+               + tanf(s_tilt * (float)M_PI / 180.0f) * (xrel - w / 2.0f);
+    float wave = s_wave_amp * (0.7f * sinf(xrel * TANK_WAVE_K1 - s_wave_phase1)
+                             + 0.3f * sinf(xrel * TANK_WAVE_K2 + s_wave_phase2));
+    float y = base + wave;
+    if (y < coords->y1) y = coords->y1;
+    if (y > coords->y2) y = coords->y2;
+    return y;
+}
+
+// Zeichnet den Wasserstand innerhalb der Koordinaten des Wasser-Objekts:
+// vertikale Streifen von der (gewellten) Oberfläche bis zum Tankboden plus
+// eine helle Oberflächen-Polylinie. Läuft auf LV_EVENT_DRAW_MAIN, nachdem
+// der (transparente) eigene Hintergrund des Objekts gezeichnet wurde;
+// Draw-Tasks werden automatisch auf den Clip-Bereich beschnitten.
+static void tank_water_draw_cb(lv_event_t *e)
+{
+    lv_obj_t *obj = lv_event_get_current_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    if (layer == nullptr || s_fill <= 0.5f) return;
+
+    lv_area_t coords;
+    lv_obj_get_coords(obj, &coords);
+    int32_t w = coords.x2 - coords.x1 + 1;
+
+    lv_draw_rect_dsc_t rect_dsc;
+    lv_draw_rect_dsc_init(&rect_dsc);
+    rect_dsc.base.layer = layer;
+    rect_dsc.bg_color = lv_color_hex(0x1E88E5);
+    rect_dsc.bg_opa = LV_OPA_COVER;
+
+    // Stützpunkte der Oberflächenlinie (ein Punkt pro Streifenkante + Endpunkt)
+    static lv_point_precise_t line_pts[TANK_FRAME_W / TANK_WAVE_STRIP + 2];
+    uint32_t pt_cnt = 0;
+
+    for (int32_t x = 0; x < w; x += TANK_WAVE_STRIP) {
+        int32_t x2 = LV_MIN(x + TANK_WAVE_STRIP - 1, w - 1);
+        float ysurf = tank_surface_y(&coords, (x + x2) / 2.0f);
+        lv_area_t a;
+        a.x1 = coords.x1 + x;
+        a.x2 = coords.x1 + x2;
+        a.y1 = (int32_t)lroundf(ysurf);
+        a.y2 = coords.y2;
+        if (a.y1 <= a.y2) {
+            lv_draw_rect(layer, &rect_dsc, &a);
+        }
+        line_pts[pt_cnt].x = coords.x1 + x;
+        line_pts[pt_cnt].y = (lv_value_precise_t)lroundf(tank_surface_y(&coords, (float)x));
+        pt_cnt++;
+    }
+    line_pts[pt_cnt].x = coords.x2;
+    line_pts[pt_cnt].y = (lv_value_precise_t)lroundf(tank_surface_y(&coords, (float)(w - 1)));
+    pt_cnt++;
+
+    // helle Oberflächenlinie macht Wellen und Schwappen sichtbar
+    lv_draw_line_dsc_t line_dsc;
+    lv_draw_line_dsc_init(&line_dsc);
+    line_dsc.base.layer = layer;
+    line_dsc.color = lv_color_hex(0x90CAF9);
+    line_dsc.opa = LV_OPA_COVER;
+    line_dsc.width = 2;
+    line_dsc.points = line_pts;
+    line_dsc.point_cnt = pt_cnt;
+    lv_draw_line(layer, &line_dsc);
+}
+
+static void tank_ui_create()
+{
+    lv_obj_t *tab = objects.tab_tank;
+
+    lv_obj_t *title = tank_label(tab, "Wassertank", 0, 0, &lv_font_montserrat_28, 0xE8EAED);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 12);
+
+    // Tankrahmen; der Innenraum (Content Area) ist die Zeichenfläche des Wassers
+    lv_obj_t *frame = lv_obj_create(tab);
+    lv_obj_set_pos(frame, TANK_FRAME_X, TANK_FRAME_Y);
+    lv_obj_set_size(frame, TANK_FRAME_W, TANK_FRAME_H);
+    lv_obj_set_style_bg_color(frame, lv_color_hex(0x0E141B), 0);
+    lv_obj_set_style_bg_opa(frame, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(frame, lv_color_hex(0x9AA0A6), 0);
+    lv_obj_set_style_border_width(frame, TANK_BORDER, 0);
+    lv_obj_set_style_radius(frame, 0, 0);
+    lv_obj_set_style_pad_all(frame, 0, 0);
+    lv_obj_set_flag(frame, LV_OBJ_FLAG_CLICKABLE, false);
+
+    // Wasser: transparenter Hintergrund, Inhalt kommt aus tank_water_draw_cb()
+    s_tank_water = lv_obj_create(frame);
+    lv_obj_set_pos(s_tank_water, 0, 0);
+    lv_obj_set_size(s_tank_water, TANK_FRAME_W - 2 * TANK_BORDER, TANK_FRAME_H - 2 * TANK_BORDER);
+    lv_obj_set_style_bg_opa(s_tank_water, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_tank_water, 0, 0);
+    lv_obj_set_style_pad_all(s_tank_water, 0, 0);
+    lv_obj_set_flag(s_tank_water, LV_OBJ_FLAG_CLICKABLE, false);
+    lv_obj_add_event_cb(s_tank_water, tank_water_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+
+    // Skala links am Tank
+    tank_label(tab, "100 %", TANK_FRAME_X - 64, TANK_FRAME_Y, &lv_font_montserrat_14, 0x9AA0A6);
+    tank_label(tab, "50 %", TANK_FRAME_X - 64, TANK_FRAME_Y + TANK_FRAME_H / 2 - 9, &lv_font_montserrat_14, 0x9AA0A6);
+    tank_label(tab, "0 %", TANK_FRAME_X - 64, TANK_FRAME_Y + TANK_FRAME_H - 18, &lv_font_montserrat_14, 0x9AA0A6);
+
+    // rechte Spalte: Füllstand + Neigung
+    const int32_t rx = TANK_FRAME_X + TANK_FRAME_W + 28;
+    tank_label(tab, "Füllstand", rx, TANK_FRAME_Y + 36, &lv_font_montserrat_14, 0x9AA0A6);
+    s_tank_level_value = tank_label(tab, "50 %", rx, TANK_FRAME_Y + 56, &lv_font_montserrat_28, 0xFFFFFF);
+    tank_label(tab, "Neigung", rx, TANK_FRAME_Y + 116, &lv_font_montserrat_14, 0x9AA0A6);
+    s_tank_tilt_value = tank_label(tab, "+0.0 °", rx, TANK_FRAME_Y + 136, &lv_font_montserrat_28, 0xFFFFFF);
+    s_tank_demo_hint = tank_label(tab, "(Demo-Werte)", rx, TANK_FRAME_Y + 186, &lv_font_montserrat_14, 0x9AA0A6);
+}
+
+// Physik/Animation des Tanks, aus ui_task() aufgerufen (auf ~30 Hz gedrosselt).
+static void tank_update()
+{
+    static uint32_t last_update = 0;
+    uint32_t now = millis();
+    if (now - last_update < 33) return;
+    last_update = now;
+
+    if (s_tank_demo) {
+        // Demo: überlagerte Sinus-Bewegung als simulierte "Bewegung des Arduino"
+        float t = now / 1000.0f;
+        s_tilt_target = 7.0f * sinf(t * 1.7f) + 3.0f * sinf(t * 0.6f + 1.3f);
+    }
+
+    // Feder-Dämpfer: die Oberfläche schwingt mit Überschwingen zum Zielwinkel
+    s_tilt_vel += (s_tilt_target - s_tilt) * TANK_SPRING_K - s_tilt_vel * TANK_SPRING_D;
+    s_tilt += s_tilt_vel;
+    if (s_tilt > TANK_MAX_TILT_DEG) { s_tilt = TANK_MAX_TILT_DEG; s_tilt_vel = 0; }
+    if (s_tilt < -TANK_MAX_TILT_DEG) { s_tilt = -TANK_MAX_TILT_DEG; s_tilt_vel = 0; }
+
+    // Füllstand weich nachführen
+    s_fill += (s_fill_target - s_fill) * 0.10f;
+
+    // Wellen: Amplitude folgt dem Schwapp-Tempo (Bewegung erzeugt Wellen,
+    // in Ruhe nur Grund-Kräuseln), Phasen laufen gegenläufig (Interferenz).
+    float amp_target = TANK_WAVE_BASE + TANK_WAVE_GAIN * fabsf(s_tilt_vel);
+    if (amp_target > TANK_WAVE_MAX) amp_target = TANK_WAVE_MAX;
+    s_wave_amp += (amp_target - s_wave_amp) * 0.10f;
+    s_wave_phase1 += 0.22f;
+    s_wave_phase2 -= 0.15f;
+
+    // Die Oberfläche ändert sich durch die Wellen laufend → jedes Update
+    // neu zeichnen (auf inaktivem Tab ist das Invalidieren ein No-op).
+    if (s_fill > 0.5f) {
+        lv_obj_invalidate(s_tank_water);
+    }
+
+    static uint32_t last_label = 0;
+    if (now - last_label >= 200) {
+        last_label = now;
+        lv_label_set_text_fmt(s_tank_level_value, "%d %%", (int)lroundf(s_fill));
+        int32_t tenths = (int32_t)lroundf(s_tilt * 10.0f);
+        lv_label_set_text_fmt(s_tank_tilt_value, "%s%d.%d °",
+                              tenths < 0 ? "-" : "+",
+                              (int)abs(tenths / 10), (int)abs(tenths % 10));
+    }
+}
+
+void ui_set_tank_level(float percent)
+{
+    if (percent < 0.0f) percent = 0.0f;
+    if (percent > 100.0f) percent = 100.0f;
+    s_fill_target = percent;
+}
+
+void ui_set_tank_motion(float roll_deg, float pitch_deg)
+{
+    (void)pitch_deg;   // reserviert für eine spätere Vorwärts/Rückwärts-Darstellung
+    if (roll_deg > TANK_MAX_TILT_DEG) roll_deg = TANK_MAX_TILT_DEG;
+    if (roll_deg < -TANK_MAX_TILT_DEG) roll_deg = -TANK_MAX_TILT_DEG;
+    s_tilt_target = roll_deg;
+    if (s_tank_demo) {
+        s_tank_demo = false;
+        lv_obj_set_flag(s_tank_demo_hint, LV_OBJ_FLAG_HIDDEN, true);
+    }
+}
+
 void build_demo_ui(Display *disp, GT911 *tp)
 {
     (void)tp;
@@ -60,9 +295,13 @@ void build_demo_ui(Display *disp, GT911 *tp)
     // Events an die EEZ-generierten Objekte hängen
     lv_obj_add_event_cb(objects.temp_slider, temp_slider_event_cb, LV_EVENT_VALUE_CHANGED, nullptr);
     lv_obj_add_event_cb(objects.backlight_switch, backlight_switch_cb, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    // Wassertank auf dem Tab "Tank" aufbauen (code-erzeugt, siehe oben)
+    tank_ui_create();
 }
 
 void ui_task()
 {
     ui_tick();
+    tank_update();
 }
