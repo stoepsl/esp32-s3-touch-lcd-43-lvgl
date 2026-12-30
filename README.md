@@ -4,7 +4,9 @@ PlatformIO-Projekt (Arduino-Framework) für das **Waveshare ESP32-S3-Touch-LCD-4
 mit LVGL v9 als GUI-Framework. Das Board hat ein 4.3"-IPS-Display (800×480, RGB-Interface,
 Controller ST7262) und kapazitives Touch (GT911, 5-Punkt) — beides wird hier direkt
 über die ESP32-S3-eigenen Peripherals (LTDC/esp_lcd + I2C) angesteuert. 
-Vom Display wird per i2c die Temperatur alle 500ms gelesen und auf dem Display angezeigt.
+Vom Display werden per i2c alle 50 ms Temperatur und Lage (X-Achse) des
+Nano 33 BLE gelesen und auf dem Display angezeigt (Temperatur-Slider,
+Tank-Neigung).
 Das Projekt ist mit Mistral Vibe gecodet. 
 
 
@@ -96,18 +98,33 @@ glatte Oberflächen-Polylinie. Die Amplitude koppelt an das Schwapp-Tempo
 (Neigungsgeschwindigkeit): bei Bewegung bis zu 9 px, in Ruhe 1,5 px
 Grund-Kräuseln — echte Lagedaten über `ui_set_tank_motion()` erzeugen so
 automatisch passende Wellen.
-Schnittstellen für die realen Daten (später aus `main.cpp` aufzurufen):
+Schnittstellen für die realen Daten (werden aus `main.cpp` aufgerufen):
 
-- `ui_set_tank_level(percent)` — Füllstand 0..100 % (weiche Nachführung)
+- `ui_set_tank_level(percent)` — Füllstand 0..100 % (weiche Nachführung);
+  noch nicht verdrahtet, bis ein Füllstandssensor Daten liefert (Start: 50 %)
 - `ui_set_tank_motion(roll_deg, pitch_deg)` — Roll-Winkel steuert das
   Schwappen (+ = rechts tiefer, auf ±15° begrenzt); der erste Aufruf
   deaktiviert die Demo-Animation und blendet den Hinweis „(Demo-Werte)" aus.
   `pitch_deg` ist reserviert (die 2D-Seitenansicht zeigt nur eine Kippachse).
 
-Geplant: I2C-Protokoll mit dem Nano 33 BLE erweitern (aktuell 3 Bytes:
-Temperatur lo/hi + LED) um Füllstand und Lage (z. B. 8 Bytes: + Füllstand in %,
-Roll lo/hi, Pitch lo/hi in 0,1°), dann in `main.cpp` die beiden Funktionen
-aufrufen. Dazu muss auch die Slave-Firmware in `nano-i2c-slave/` angepasst werden.
+**I2C-Protokoll mit dem Nano 33 BLE (implementiert):** Der Slave in
+`nano-i2c-slave/` liest das LSM9DS1-IMU (Beschleunigung X-Achse) mit ~20 Hz
+und berechnet den Neigungswinkel als `atan2(-ax, az)` (+ = +X-Seite des Nano
+zeigt nach unten; flach liegend = 0°). Der Master (`main.cpp`) pollt alle
+50 ms 5 Bytes:
+
+| Byte | Inhalt |
+|---|---|
+| 0..1 | Temperatur, int16 little-endian in 0,1 °C |
+| 2 | LED-Zustand (0/1) |
+| 3..4 | Neigungswinkel X-Achse, int16 little-endian in 0,1° |
+
+Die Neigung wird in `main.cpp` über `NANO_ROLL_TO_TANK` (0,5) auf den Tank
+abgebildet: 30° physische Neigung = 15° Tank-Maximum (Vorzeichen bei Bedarf
+umdrehen). Alte Slave-Firmware (nur 3 Bytes) wird erkannt — der Tank läuft
+dann weiter im Demo-Modus. **Beide Firmwares müssen geflasht sein:** Nano mit
+`pio run -t upload` im Ordner `nano-i2c-slave/` (Upload-Port `/dev/ttyACM0`),
+ESP32 wie oben beschrieben.
 
 **Achtung, Stand 30.12.2026:** `esp32-s3-touch-lcd-43-gui.eez-project` und
 `src/eez_ui/screens.c` sind auseinander gelaufen (JSON neuer als der letzte

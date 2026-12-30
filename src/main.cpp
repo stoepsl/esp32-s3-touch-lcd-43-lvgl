@@ -21,6 +21,10 @@
 #include "lvgl_port.h"
 #include "ui.h"
 
+// Abbildung der Nano-Neigung (X-Achse) auf den Tank: 0,5 bedeutet
+// 30° physische Neigung des Nano = 15° Tank-Neigung (Maximum, siehe ui.cpp).
+#define NANO_ROLL_TO_TANK 0.5f
+
 // Scannt den I2C-Bus und gibt alle gefundenen 7-Bit-Adressen aus (Diagnose).
 static void i2c_scan()
 {
@@ -83,20 +87,47 @@ void loop()
     lvgl_port_task();
     ui_task();   // Tick der EEZ-Studio-GUI (src/eez_ui)
 
-    // Temperatur vom Nano 33 BLE (I2C-Slave 0x08) lesen und im UI-Slider anzeigen
-    static uint32_t lastTempPoll = 0;
-    if (millis() - lastTempPoll >= 500) {
-        lastTempPoll = millis();
-        if (Wire.requestFrom(NANO_I2C_ADDR, (uint8_t)3) == 3) {
+    // Nano 33 BLE (I2C-Slave 0x08) pollen: Temperatur, LED und Neigungswinkel
+    // der X-Achse. Protokoll: 5 Bytes (int16 LE Temp*10, 1 Byte LED,
+    // int16 LE Roll*10 in 0,1°). Alte Slave-Firmware liefert nur 3 Bytes —
+    // dann läuft der Tank weiter im Demo-Modus.
+    static uint32_t lastPoll = 0;
+    static uint32_t lastPrint = 0;
+    static int16_t lastTempRaw = 0x7FFF;
+    if (millis() - lastPoll >= 50) {
+        lastPoll = millis();
+        uint8_t n = Wire.requestFrom(NANO_I2C_ADDR, (uint8_t)5);
+        if (n >= 3) {
             uint8_t lo = Wire.read();
             uint8_t hi = Wire.read();
             uint8_t led = Wire.read();
             int16_t raw = (int16_t)((uint16_t)lo | ((uint16_t)hi << 8));
-            float t = raw / 10.0f;
-            ui_set_temperature(t);
-            Serial.printf("Nano 0x%02X: Temperatur %.1f C, LED %s (raw %d)\n",
-                          NANO_I2C_ADDR, t, led ? "an" : "aus", raw);
-        } else {
+            if (raw != lastTempRaw) {
+                lastTempRaw = raw;
+                ui_set_temperature(raw / 10.0f);
+            }
+            float rollDeg = 0.0f;
+            bool haveRoll = false;
+            if (n >= 5) {
+                uint8_t rlo = Wire.read();
+                uint8_t rhi = Wire.read();
+                int16_t rraw = (int16_t)((uint16_t)rlo | ((uint16_t)rhi << 8));
+                rollDeg = rraw / 10.0f;
+                haveRoll = true;
+            }
+            if (haveRoll) {
+                // X-Achse des Nano auf die Tank-Neigung abbilden (der erste
+                // Aufruf beendet den Demo-Modus des Tanks)
+                ui_set_tank_motion(rollDeg * NANO_ROLL_TO_TANK, 0.0f);
+            }
+            if (millis() - lastPrint >= 500) {
+                lastPrint = millis();
+                Serial.printf("Nano 0x%02X: Temp %.1f C, LED %s, Neigung X %.1f °%s\n",
+                              NANO_I2C_ADDR, raw / 10.0f, led ? "an" : "aus",
+                              rollDeg, haveRoll ? "" : " (nur 3 Bytes — alte Slave-Firmware?)");
+            }
+        } else if (millis() - lastPrint >= 500) {
+            lastPrint = millis();
             Serial.printf("Nano 0x%02X: keine Antwort auf requestFrom\n", NANO_I2C_ADDR);
         }
     }
