@@ -69,11 +69,12 @@ static void backlight_switch_cb(lv_event_t *e)
 #define TANK_SPRING_K      0.10f  // Federkonstante pro Update (~30 Hz)
 #define TANK_SPRING_D      0.15f  // Dämpfung pro Update (~30 Hz)
 #define TANK_WAVE_STRIP    3      // Breite eines Wassersäulen-Streifens in px
-#define TANK_WAVE_BASE     1.5f   // Grundamplitude in px (Kräuseln in Ruhe)
 #define TANK_WAVE_GAIN     10.0f  // px Amplitude pro (Grad/Update) Schwapp-Tempo
 #define TANK_WAVE_MAX      9.0f   // Amplituden-Begrenzung in px
 #define TANK_WAVE_K1       0.0524f // Wellenzahl 2π/120 px
 #define TANK_WAVE_K2       0.0938f // Wellenzahl 2π/67 px
+#define TANK_MOTION_DEADBAND_DEG 0.5f // Tote Zone gegen IMU-Zittern (Tank-Grad)
+#define TANK_ROLL_EMA_ALPHA 0.25f // Glättung der Lage-Werte (bei ~20 Hz Aufruf)
 
 static lv_obj_t *s_tank_water = nullptr;
 static lv_obj_t *s_tank_level_value = nullptr;
@@ -86,9 +87,11 @@ static float s_tilt = 0.0f;         // Oberflächen-Winkel in Grad (+ = rechts t
 static float s_tilt_vel = 0.0f;
 static float s_tilt_target = 0.0f;
 static bool s_tank_demo = true;     // Demo-Schwappen, bis echte Lagedaten eintreffen
-static float s_wave_amp = TANK_WAVE_BASE;  // aktuelle Wellenamplitude in px
+static float s_wave_amp = 0.0f;    // aktuelle Wellenamplitude in px
 static float s_wave_phase1 = 0.0f;  // Phase Welle 1 (läuft nach rechts)
 static float s_wave_phase2 = 0.0f;  // Phase Welle 2 (läuft nach links)
+static float s_roll_filtered = 0.0f; // geglätteter Lage-Wert (EMA)
+static bool s_tank_rest = false;    // true: Wasser ruht, kein Neuzeichnen
 
 static lv_obj_t *tank_label(lv_obj_t *parent, const char *txt, int32_t x, int32_t y,
                             const lv_font_t *font, uint32_t color)
@@ -240,28 +243,51 @@ static void tank_update()
     // Füllstand weich nachführen
     s_fill += (s_fill_target - s_fill) * 0.10f;
 
-    // Wellen: Amplitude folgt dem Schwapp-Tempo (Bewegung erzeugt Wellen,
-    // in Ruhe nur Grund-Kräuseln), Phasen laufen gegenläufig (Interferenz).
-    float amp_target = TANK_WAVE_BASE + TANK_WAVE_GAIN * fabsf(s_tilt_vel);
-    if (amp_target > TANK_WAVE_MAX) amp_target = TANK_WAVE_MAX;
-    s_wave_amp += (amp_target - s_wave_amp) * 0.10f;
-    s_wave_phase1 += 0.22f;
-    s_wave_phase2 -= 0.15f;
-
-    // Die Oberfläche ändert sich durch die Wellen laufend → jedes Update
-    // neu zeichnen (auf inaktivem Tab ist das Invalidieren ein No-op).
-    if (s_fill > 0.5f) {
+    // Ruhe-Erkennung: Ohne Schwapp-Energie (Ziel erreicht, Füllstand
+    // settled, Wellen abgeklungen) ruht das Wasser komplett — keine
+    // Wellenanimation und kein Neuzeichnen. Der Demo-Modus animiert immer.
+    bool energized = s_tank_demo
+                  || fabsf(s_tilt_vel) > 0.03f
+                  || fabsf(s_tilt_target - s_tilt) > 0.1f
+                  || fabsf(s_fill_target - s_fill) > 0.1f
+                  || s_wave_amp > 0.5f;
+    if (energized) {
+        s_tank_rest = false;
+        // Wellen: Amplitude folgt dem Schwapp-Tempo, Phasen laufen
+        // gegenläufig (Interferenzbild).
+        float amp_target = TANK_WAVE_GAIN * fabsf(s_tilt_vel);
+        if (amp_target > TANK_WAVE_MAX) amp_target = TANK_WAVE_MAX;
+        s_wave_amp += (amp_target - s_wave_amp) * 0.10f;
+        s_wave_phase1 += 0.22f;
+        s_wave_phase2 -= 0.15f;
+        if (s_fill > 0.5f) {
+            lv_obj_invalidate(s_tank_water);   // auf inaktivem Tab ein No-op
+        }
+    } else if (!s_tank_rest) {
+        // genau einmal in die Ruhe übergehen: ruhige Oberfläche zeichnen
+        s_tank_rest = true;
+        s_wave_amp = 0.0f;
         lv_obj_invalidate(s_tank_water);
     }
 
+    // Labels nur bei Änderung aktualisieren (kein Dauer-Neuzeichnen in Ruhe)
     static uint32_t last_label = 0;
+    static int last_fill_int = -1;
+    static int32_t last_tenths = 0x7FFFFFFF;
     if (now - last_label >= 200) {
         last_label = now;
-        lv_label_set_text_fmt(s_tank_level_value, "%d %%", (int)lroundf(s_fill));
+        int fill_int = (int)lroundf(s_fill);
         int32_t tenths = (int32_t)lroundf(s_tilt * 10.0f);
-        lv_label_set_text_fmt(s_tank_tilt_value, "%s%d.%d °",
-                              tenths < 0 ? "-" : "+",
-                              (int)abs(tenths / 10), (int)abs(tenths % 10));
+        if (fill_int != last_fill_int) {
+            last_fill_int = fill_int;
+            lv_label_set_text_fmt(s_tank_level_value, "%d %%", fill_int);
+        }
+        if (tenths != last_tenths) {
+            last_tenths = tenths;
+            lv_label_set_text_fmt(s_tank_tilt_value, "%s%d.%d °",
+                                  tenths < 0 ? "-" : "+",
+                                  (int)abs(tenths / 10), (int)abs(tenths % 10));
+        }
     }
 }
 
@@ -277,10 +303,17 @@ void ui_set_tank_motion(float roll_deg, float pitch_deg)
     (void)pitch_deg;   // reserviert für eine spätere Vorwärts/Rückwärts-Darstellung
     if (roll_deg > TANK_MAX_TILT_DEG) roll_deg = TANK_MAX_TILT_DEG;
     if (roll_deg < -TANK_MAX_TILT_DEG) roll_deg = -TANK_MAX_TILT_DEG;
-    s_tilt_target = roll_deg;
     if (s_tank_demo) {
         s_tank_demo = false;
         lv_obj_set_flag(s_tank_demo_hint, LV_OBJ_FLAG_HIDDEN, true);
+    }
+    // EMA-Glättung gegen IMU-Zittern, danach Tote Zone: Nur nennenswerte
+    // Änderungen werden zum neuen Zielwinkel (kleinere summieren sich durch
+    // den Vergleich gegen den Zielwinkel auf). Ohne Lageänderung ruht das
+    // Wasser vollständig (siehe tank_update()).
+    s_roll_filtered += (roll_deg - s_roll_filtered) * TANK_ROLL_EMA_ALPHA;
+    if (fabsf(s_roll_filtered - s_tilt_target) >= TANK_MOTION_DEADBAND_DEG) {
+        s_tilt_target = s_roll_filtered;
     }
 }
 

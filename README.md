@@ -95,9 +95,10 @@ Startwert: **50 % Füllstand**. Bis echte Sensordaten eintreffen, läuft eine
 Die Oberfläche trägt zusätzlich **Wellen**: zwei gegenläufig laufende
 Sinuswellen (λ ≈ 120 px und 67 px), gezeichnet als 3-px-Wassersäulen plus
 glatte Oberflächen-Polylinie. Die Amplitude koppelt an das Schwapp-Tempo
-(Neigungsgeschwindigkeit): bei Bewegung bis zu 9 px, in Ruhe 1,5 px
-Grund-Kräuseln — echte Lagedaten über `ui_set_tank_motion()` erzeugen so
-automatisch passende Wellen.
+(Neigungsgeschwindigkeit): bei Bewegung bis zu 9 px. **Ohne Lageänderung
+ruht das Wasser vollständig** — keine Wellen, kein Neuzeichnen. Eine
+EMA-Glättung plus Tote Zone (0,5°) filtert das Zittern des IMU, damit
+Sensorrauschen nicht als Bewegung gilt.
 Schnittstellen für die realen Daten (werden aus `main.cpp` aufgerufen):
 
 - `ui_set_tank_level(percent)` — Füllstand 0..100 % (weiche Nachführung);
