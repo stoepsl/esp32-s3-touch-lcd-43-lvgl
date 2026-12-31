@@ -22,6 +22,11 @@ struct TouchPoint {
 };
 extern TouchPoint g_touch_point;
 
+// Zeitpunkt (millis()) des letzten Touchs — wird im Indev-Read-Callback
+// aktualisiert. Dient dem Inaktivitäts-Timer für den Display-Deep-Sleep
+// (ausgewertet in main.cpp).
+extern uint32_t g_last_touch_ms;
+
 // Initialisiert LVGL, Display-Treiber und Touch-Indev.
 bool lvgl_port_init(esp_lcd_panel_handle_t panel, GT911 *tp);
 

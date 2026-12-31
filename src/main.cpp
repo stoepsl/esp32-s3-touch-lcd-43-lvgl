@@ -22,9 +22,25 @@
 #include "storage.h"
 #include "ui.h"
 
+#include <esp_sleep.h>
+#include <driver/gpio.h>
+#include <driver/rtc_io.h>
+
 // Abbildung der Nano-Neigung (X-Achse) auf den Tank: 0,5 bedeutet
 // 30° physische Neigung des Nano = 15° Tank-Neigung (Maximum, siehe ui.cpp).
 #define NANO_ROLL_TO_TANK 0.5f
+
+// ---------- Display-Schlaf: Deep Sleep nach Inaktivität ----------
+// Nach DISPLAY_SLEEP_MS ohne Touch geht der ESP32 in den Deep Sleep.
+// Wake-Quelle ist der Touch-INT des GT911 (GPIO4, RTC-fähig, active low)
+// über EXT0 — ein Touch weckt das Board wieder auf. Beim Aufwachen startet
+// die Firmware neu (setup()), die Display-Initialisierung dauert ein paar
+// Sekunden. Der CH422G bleibt im Deep Sleep bestromt und hält EXIO2 low,
+// damit bleiben Backlight aus und ST7262 im Standby.
+// Zum Testen per Build-Flag überschreibbar: -DDISPLAY_SLEEP_MS=30000
+#ifndef DISPLAY_SLEEP_MS
+#define DISPLAY_SLEEP_MS (10UL * 60UL * 1000UL)   // 10 Minuten
+#endif
 
 // ---------- Nullpunkt-Kalibrierung (persistent im NVS/Flash) ----------
 // Die Offsets werden von den Rohwerten abgezogen, bevor sie an Tank und
@@ -64,11 +80,45 @@ static void i2c_scan()
     }
 }
 
+// Schaltet das Display ab und legt den ESP32 in den Deep Sleep.
+// Auf geweckt wird durch einen Touch (INT des GT911 zieht GPIO4 low).
+static void enter_deep_sleep()
+{
+    // Offenen Touch-Status beim GT911 löschen, damit INT (GPIO4) wieder
+    // high ist — eine lowliegende Wake-Quelle würde sonst sofort erneut
+    // auslösen und das Board in einer Boot-Schleife landen.
+    uint16_t x = 0, y = 0;
+    touch.read(x, y);
+    delay(30);
+    if (digitalRead(TOUCH_INT_PIN) == LOW) {
+        // Doch noch Aktivität (Finger liegt auf) — Schlaf verschieben.
+        g_last_touch_ms = millis();
+        return;
+    }
+
+    Serial.printf("Keine Touch-Eingabe seit %lu s -> Deep Sleep (Aufwachen per Touch)\n",
+                  (unsigned long)(DISPLAY_SLEEP_MS / 1000UL));
+    Serial.flush();
+
+    display.backlight(false);   // EXIO2 low: Backlight aus, ST7262 in Standby
+
+    // RTC-Pullup für die Sleep-Phase (digitale Pullups gehen im Deep Sleep
+    // verloren); der GT911 treibt INT im Ruhezustand selbst auf high.
+    rtc_gpio_pullup_en((gpio_num_t)TOUCH_INT_PIN);
+    esp_sleep_enable_ext0_wakeup((gpio_num_t)TOUCH_INT_PIN, 0);  // 0 = Wake bei low
+    esp_deep_sleep_start();
+}
+
 void setup()
 {
     Serial.begin(115200);
     delay(300);
     Serial.println("\n=== ESP32-S3-Touch-LCD-4.3 LVGL Demo ===");
+
+    // Wake-Ursache melden (nach Deep Sleep per Touch: EXT0)
+    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) {
+        Serial.println("Aufgewacht per Touch-INT (EXT0)");
+    }
 
     // PSRAM-Check (Board hat 8 MB OPI-PSRAM — ohne PSRAM schlägt die Puffer-Allokation fehl)
     Serial.printf("PSRAM: %lu Bytes, Flash: %lu Bytes, Heap frei: %lu Bytes\n",
@@ -112,6 +162,9 @@ void setup()
         Serial.println("Keine Kalibrierung gespeichert (Offset 0/0)");
     }
     ui_set_calibrate_callback(on_calibrate_clicked);
+
+    // Inaktivitäts-Timer für den Display-Deep-Sleep ab Boot starten
+    g_last_touch_ms = millis();
 
     Serial.println("Setup fertig.");
 }
@@ -189,6 +242,11 @@ void loop()
             lastPrint = millis();
             Serial.printf("Nano 0x%02X: keine Antwort auf requestFrom\n", NANO_I2C_ADDR);
         }
+    }
+
+    // Inaktivitäts-Timer: nach DISPLAY_SLEEP_MS ohne Touch in den Deep Sleep
+    if (millis() - g_last_touch_ms >= DISPLAY_SLEEP_MS) {
+        enter_deep_sleep();
     }
 
     delay(2);

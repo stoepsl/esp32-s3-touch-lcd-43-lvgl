@@ -15,6 +15,7 @@ static lv_color_t *s_buf1 = nullptr;
 static lv_color_t *s_buf2 = nullptr;
 
 TouchPoint g_touch_point;
+uint32_t g_last_touch_ms = 0;
 
 // Flush-Callback: Bereich an das LCD-Panel schicken
 static void lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
@@ -36,6 +37,7 @@ static void lvgl_touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         data->point.x = x;
         data->point.y = y;
         g_touch_point = { (int16_t)x, (int16_t)y, true };
+        g_last_touch_ms = millis();
 #ifdef TOUCH_DEBUG
         Serial.printf("[LVGL] PRESSED x=%d y=%d\n", (int)data->point.x, (int)data->point.y);
 #endif

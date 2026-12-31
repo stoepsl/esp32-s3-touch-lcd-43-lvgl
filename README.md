@@ -157,6 +157,19 @@ Bestätigung („Nullpunkt gespeichert") erscheint 2 s im Display. Der
 **Füllstand des Tanks wird bewusst nicht persistiert** — er wird später live
 vom Arduino gelesen.
 
+**Display-Deep-Sleep nach Inaktivität:** Nach `DISPLAY_SLEEP_MS` (10 min,
+Define in `main.cpp`, per Build-Flag `-DDISPLAY_SLEEP_MS=30000` zum Testen
+überschreibbar) ohne Touch schaltet die Firmware das Backlight aus
+(CH422G EXIO2 low, ST7262 in Standby) und legt den ESP32 in den **Deep Sleep**.
+Aufgeweckt wird durch einen **Touch**: Der GT911 zieht dann INT (GPIO4,
+RTC-fähig, active low) auf low — das ist über
+`esp_sleep_enable_ext0_wakeup()` als Wake-Quelle konfiguriert. Beim Aufwachen
+startet die Firmware neu (Boot dauert wenige Sekunden, serielle Meldung
+„Aufgewacht per Touch-INT (EXT0)"). Der letzte Touch-Zeitpunkt wird im
+LVGL-Indev-Callback in `g_last_touch_ms` (`lvgl_port.cpp`) erfasst. Vor dem
+Schlaf wird der GT911-Status gelöscht und INT auf high geprüft, damit die
+Low-Pegel-Wake-Quelle nicht sofort wieder auslöst.
+
 **I2C-Protokoll mit dem Nano 33 BLE (implementiert):** Der Slave in
 `nano-i2c-slave/` liest das LSM9DS1-IMU (Beschleunigung X- und Y-Achse) mit
 ~20 Hz und berechnet die Neigungswinkel als `atan2(-ax, az)` bzw.
@@ -274,3 +287,15 @@ Setup fertig.
   Reset-Schleife). LVGL-`clip_corner` vermeiden — dessen Layer-/Maskenpfad
   vertieft den Render-Stack zusätzlich; runde Ecken werden stattdessen
   rechnerisch in `tank_wall_limits()` begrenzt.
+- **Deep Sleep: Flashen im Schlaf geht nicht.** Solange der ESP32 im Deep
+  Sleep liegt, erreicht esptool ihn über den CH343P-Port nicht
+  („Failed to connect"). Vor dem Flashen zuerst per Touch aufwecken — oder
+  die BOOT-Taste beim Einstecken des USB-Kabels gedrückt halten.
+- **Deep Sleep: Seriellen Monitor beim Aufweck-Test schließen.** Ein
+  geöffneter CDC-ACM-Port (DTR/RTS-Pegel des CH343P) scheint das Aufwecken
+  aus dem Deep Sleep zu blockieren (Beobachtung beim Testen: Touch weckte
+  nur mit geschlossenem Port). Zum Testen also Monitor/`cat` beenden.
+- **CH343P enumeriert beim Flashen neu** (by-id-Zeitstempel ändert sich).
+  Serielle Mitschnitte mit `cat` müssen den Port danach **neu öffnen**,
+  sonst liest man einen toten Dateideskriptor und sieht fälschlich keine
+  Daten.
