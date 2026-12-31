@@ -30,5 +30,16 @@ void ui_set_tank_level(float percent);
 // erzeugen (TANK_WAVE_KICK_MIN/TANK_WAVE_KICK_GAIN in ui.cpp).
 void ui_set_tank_motion(float roll_deg, float pitch_deg);
 
+// Fahrzeuglage (Tab "Lage", Chassis-Draufsicht): Roll/Pitch in Grad
+// (physikalisch, unskaliert). Steuert die Radfarben (grün ~0°, gelb ~3°,
+// rot ab 6° je Ecke) und den Hinweis, welche Seite angehoben werden muss.
+// Vorzeichen: roll > 0 = rechts unten, pitch > 0 = vorne unten.
+void ui_set_attitude(float roll_deg, float pitch_deg);
+
+// Registriert den Callback für den Button "Nullpunkt setzen" auf dem Tab
+// "Lage" (wird bei Klick aufgerufen; speichert typischerweise die
+// Kalibrierung persistent im Flash).
+void ui_set_calibrate_callback(void (*cb)(void));
+
 // In loop() aufrufen: Tick des EEZ-generierten Codes (ui_tick()).
 void ui_task();

@@ -537,6 +537,256 @@ static void refill_update(uint32_t now)
     }
 }
 
+// ---------- Fahrzeuglage (Tab "Lage"): Chassis-Draufsicht ----------
+// Symbolische Draufsicht von oben: Boden + 4 Räder. Die Radfarbe zeigt, wie
+// stark die jeweilige Ecke nach unten hängt: grün bei ~0°, gelb bei ~3°,
+// rot ab ~6° Neigung. Vorzeichen-Konvention (Slave): roll > 0 = +X-Seite
+// (rechts) unten, pitch > 0 = +Y-Seite (vorne) unten. Um in Waage zu stehen,
+// muss die tiefe Seite ANGEHOBEN werden — das zeigt der Hinweis-Text.
+
+#define LAGE_CHASSIS_X   180
+#define LAGE_CHASSIS_Y   64
+#define LAGE_CHASSIS_W   300
+#define LAGE_CHASSIS_H   210
+#define LAGE_WHEEL_W     36
+#define LAGE_WHEEL_H     64
+#define LAGE_LEVEL_DEG   1.0f  // bis hier gilt das Auto als "in Waage"
+#define LAGE_HINT_DEG    0.5f  // ab hier zählt eine Achse als "tief"
+#define LAGE_EMA_ALPHA   0.3f  // Glättung der Lage-Werte (~20 Hz Aufruf)
+
+static lv_obj_t *s_wheel_fl = nullptr;
+static lv_obj_t *s_wheel_fr = nullptr;
+static lv_obj_t *s_wheel_rl = nullptr;
+static lv_obj_t *s_wheel_rr = nullptr;
+static lv_obj_t *s_lage_status = nullptr;
+static lv_obj_t *s_lage_hint = nullptr;
+static lv_obj_t *s_lage_nodata = nullptr;
+static lv_obj_t *s_lage_roll_value = nullptr;
+static lv_obj_t *s_lage_pitch_value = nullptr;
+static float s_lage_roll = 0.0f;   // geglättete Lage-Werte in Grad
+static float s_lage_pitch = 0.0f;
+static float s_corner_fl = -1.0f;  // zuletzt gezeichnete Ecken-Neigungen
+static float s_corner_fr = -1.0f;
+static float s_corner_rl = -1.0f;
+static float s_corner_rr = -1.0f;
+static bool s_lage_has_data = false;
+static bool s_lage_last_level = true;
+static char s_lage_last_hint[40] = "";
+static int32_t s_lage_last_roll_tenths = 0x7FFFFFFF;
+static int32_t s_lage_last_pitch_tenths = 0x7FFFFFFF;
+static uint32_t s_lage_last_values_ms = 0;
+static lv_obj_t *s_lage_calib_feedback = nullptr;
+static uint32_t s_calib_feedback_until = 0;   // 0 = kein Feedback aktiv
+static void (*s_calibrate_cb)(void) = nullptr;
+
+// Öffentlich: registriert den Callback des Kalibrier-Buttons
+void ui_set_calibrate_callback(void (*cb)(void))
+{
+    s_calibrate_cb = cb;
+}
+
+// Button "Nullpunkt setzen": Callback aufrufen (speichert persistent) und
+// kurz eine Rückmeldung anzeigen (wird in ui_set_attitude() wieder cleared)
+static void lage_calib_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_calibrate_cb != nullptr) s_calibrate_cb();
+    if (s_lage_calib_feedback != nullptr) {
+        lv_label_set_text(s_lage_calib_feedback, "Nullpunkt gespeichert");
+        s_calib_feedback_until = millis() + 2000;
+    }
+}
+
+// Farbverlauf der Räder: 0° grün -> 3° gelb -> ab 6° rot
+static lv_color_t lage_color(float tilt_deg)
+{
+    if (tilt_deg < 0.0f) tilt_deg = 0.0f;
+    float r, g, b;
+    if (tilt_deg <= 3.0f) {
+        float k = tilt_deg / 3.0f;
+        r = 0x4C + (0xFF - 0x4C) * k;   // grün -> gelb
+        g = 0xAF + (0xEB - 0xAF) * k;
+        b = 0x50 + (0x3B - 0x50) * k;
+    } else {
+        float k = (tilt_deg - 3.0f) / 3.0f;
+        if (k > 1.0f) k = 1.0f;
+        r = 0xFF + (0xF4 - 0xFF) * k;   // gelb -> rot
+        g = 0xEB + (0x44 - 0xEB) * k;
+        b = 0x3B + (0x36 - 0x3B) * k;
+    }
+    return lv_color_make((uint8_t)r, (uint8_t)g, (uint8_t)b);
+}
+
+static lv_obj_t *lage_wheel(lv_obj_t *parent, int32_t x, int32_t y)
+{
+    lv_obj_t *w = lv_obj_create(parent);
+    lv_obj_set_pos(w, x, y);
+    lv_obj_set_size(w, LAGE_WHEEL_W, LAGE_WHEEL_H);
+    lv_obj_set_style_radius(w, 10, 0);
+    lv_obj_set_style_bg_color(w, lv_color_hex(0x4CAF50), 0);  // Start: grün
+    lv_obj_set_style_bg_opa(w, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(w, 0, 0);
+    lv_obj_set_style_pad_all(w, 0, 0);
+    lv_obj_set_flag(w, LV_OBJ_FLAG_CLICKABLE, false);
+    return w;
+}
+
+static void lage_ui_create()
+{
+    lv_obj_t *tab = objects.tab_lage;
+
+    lv_obj_t *title = tank_label(tab, "Fahrzeuglage", 0, 0, &lv_font_montserrat_28, 0xE8EAED);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 12);
+
+    // Boden (Chassis) von oben
+    lv_obj_t *floor = lv_obj_create(tab);
+    lv_obj_set_pos(floor, LAGE_CHASSIS_X, LAGE_CHASSIS_Y);
+    lv_obj_set_size(floor, LAGE_CHASSIS_W, LAGE_CHASSIS_H);
+    lv_obj_set_style_bg_color(floor, lv_color_hex(0x1F2630), 0);
+    lv_obj_set_style_bg_opa(floor, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(floor, lv_color_hex(0x9AA0A6), 0);
+    lv_obj_set_style_border_width(floor, 2, 0);
+    lv_obj_set_style_radius(floor, 16, 0);
+    lv_obj_set_style_pad_all(floor, 0, 0);
+    lv_obj_set_flag(floor, LV_OBJ_FLAG_CLICKABLE, false);
+
+    // Orientierungs-Marke: vorne ist oben im Display
+    tank_label(tab, "VORNE", LAGE_CHASSIS_X + LAGE_CHASSIS_W / 2 - 32, LAGE_CHASSIS_Y - 24,
+               &lv_font_montserrat_14, 0x9AA0A6);
+
+    // 4 Räder an den Ecken (ragen seitlich etwas über den Boden hinaus)
+    s_wheel_fl = lage_wheel(tab, LAGE_CHASSIS_X - 14, LAGE_CHASSIS_Y + 16);
+    s_wheel_fr = lage_wheel(tab, LAGE_CHASSIS_X + LAGE_CHASSIS_W - LAGE_WHEEL_W + 14, LAGE_CHASSIS_Y + 16);
+    s_wheel_rl = lage_wheel(tab, LAGE_CHASSIS_X - 14, LAGE_CHASSIS_Y + LAGE_CHASSIS_H - LAGE_WHEEL_H - 16);
+    s_wheel_rr = lage_wheel(tab, LAGE_CHASSIS_X + LAGE_CHASSIS_W - LAGE_WHEEL_W + 14,
+                            LAGE_CHASSIS_Y + LAGE_CHASSIS_H - LAGE_WHEEL_H - 16);
+
+    // Rechte Spalte: Status, Anhebe-Hinweis, Rohwerte
+    const int32_t rx = LAGE_CHASSIS_X + LAGE_CHASSIS_W + 40;
+    s_lage_status = tank_label(tab, "In Waage", rx, LAGE_CHASSIS_Y + 20, &lv_font_montserrat_28, 0x4CAF50);
+    s_lage_hint = tank_label(tab, "", rx, LAGE_CHASSIS_Y + 62, &lv_font_montserrat_16, 0xE8EAED);
+    s_lage_roll_value = tank_label(tab, "X: +0.0 °", rx, LAGE_CHASSIS_Y + 110, &lv_font_montserrat_14, 0x9AA0A6);
+    s_lage_pitch_value = tank_label(tab, "Y: +0.0 °", rx, LAGE_CHASSIS_Y + 132, &lv_font_montserrat_14, 0x9AA0A6);
+    s_lage_nodata = tank_label(tab, "(keine Lagedaten)", rx, LAGE_CHASSIS_Y + 170, &lv_font_montserrat_14, 0x9AA0A6);
+
+    // Kalibrier-Button + Feedback-Label darunter
+    lv_obj_t *btn = lv_button_create(tab);
+    lv_obj_set_pos(btn, rx, LAGE_CHASSIS_Y + 200);
+    lv_obj_set_size(btn, 220, 48);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(0x2196F3), 0);
+    lv_obj_set_style_radius(btn, 8, 0);
+    lv_obj_add_event_cb(btn, lage_calib_btn_cb, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *btn_label = lv_label_create(btn);
+    lv_label_set_text(btn_label, "Nullpunkt setzen");
+    lv_obj_center(btn_label);
+    lv_obj_set_style_text_color(btn_label, lv_color_hex(0xFFFFFF), 0);
+
+    s_lage_calib_feedback = tank_label(tab, "", rx, LAGE_CHASSIS_Y + 254,
+                                       &lv_font_montserrat_14, 0x4CAF50);
+}
+
+// Ecken-Neigung: Summe der nach unten zeigenden Beiträge.
+// side_down > 0 = diese Seite hängt unten, fb_down > 0 = vorne/hinten hängt unten.
+static float lage_corner_tilt(float side_down, float fb_down)
+{
+    float t = 0.0f;
+    if (side_down > 0.0f) t += side_down;
+    if (fb_down > 0.0f) t += fb_down;
+    return t;
+}
+
+void ui_set_attitude(float roll_deg, float pitch_deg)
+{
+    if (s_lage_status == nullptr) return;
+
+    // Glättung gegen IMU-Zittern
+    s_lage_roll += (roll_deg - s_lage_roll) * LAGE_EMA_ALPHA;
+    s_lage_pitch += (pitch_deg - s_lage_pitch) * LAGE_EMA_ALPHA;
+
+    if (!s_lage_has_data) {
+        s_lage_has_data = true;
+        lv_obj_set_flag(s_lage_nodata, LV_OBJ_FLAG_HIDDEN, true);
+    }
+
+    // Ecken-Neigungen: vorne = +Y (pitch > 0 = vorne unten),
+    // rechts = +X (roll > 0 = rechts unten)
+    float fl = lage_corner_tilt(-s_lage_roll,  s_lage_pitch);
+    float fr = lage_corner_tilt( s_lage_roll,  s_lage_pitch);
+    float rl = lage_corner_tilt(-s_lage_roll, -s_lage_pitch);
+    float rr = lage_corner_tilt( s_lage_roll, -s_lage_pitch);
+
+    // Radfarben nur bei nennenswerter Änderung neu setzen
+    if (fabsf(fl - s_corner_fl) > 0.05f) {
+        s_corner_fl = fl;
+        lv_obj_set_style_bg_color(s_wheel_fl, lage_color(fl), 0);
+    }
+    if (fabsf(fr - s_corner_fr) > 0.05f) {
+        s_corner_fr = fr;
+        lv_obj_set_style_bg_color(s_wheel_fr, lage_color(fr), 0);
+    }
+    if (fabsf(rl - s_corner_rl) > 0.05f) {
+        s_corner_rl = rl;
+        lv_obj_set_style_bg_color(s_wheel_rl, lage_color(rl), 0);
+    }
+    if (fabsf(rr - s_corner_rr) > 0.05f) {
+        s_corner_rr = rr;
+        lv_obj_set_style_bg_color(s_wheel_rr, lage_color(rr), 0);
+    }
+
+    // Status "in Waage" + Hinweis, welche Seite angehoben werden muss
+    float max_corner = LV_MAX(LV_MAX(fl, fr), LV_MAX(rl, rr));
+    bool level = max_corner < LAGE_LEVEL_DEG;
+    if (level != s_lage_last_level) {
+        s_lage_last_level = level;
+        lv_label_set_text(s_lage_status, level ? "In Waage" : "Nicht in Waage");
+        lv_obj_set_style_text_color(s_lage_status,
+                                    lv_color_hex(level ? 0x4CAF50 : 0xF44336), 0);
+    }
+
+    char hint[40] = "";
+    if (!level) {
+        bool front_low = s_lage_pitch > LAGE_HINT_DEG;
+        bool rear_low = s_lage_pitch < -LAGE_HINT_DEG;
+        bool right_low = s_lage_roll > LAGE_HINT_DEG;
+        bool left_low = s_lage_roll < -LAGE_HINT_DEG;
+        const char *fb = front_low ? "vorne" : (rear_low ? "hinten" : "");
+        const char *lr = right_low ? "rechts" : (left_low ? "links" : "");
+        if (fb[0] != '\0' && lr[0] != '\0') snprintf(hint, sizeof(hint), "%s %s anheben", fb, lr);
+        else if (fb[0] != '\0') snprintf(hint, sizeof(hint), "%s anheben", fb);
+        else if (lr[0] != '\0') snprintf(hint, sizeof(hint), "%s anheben", lr);
+    }
+    if (strcmp(hint, s_lage_last_hint) != 0) {
+        strncpy(s_lage_last_hint, hint, sizeof(s_lage_last_hint) - 1);
+        s_lage_last_hint[sizeof(s_lage_last_hint) - 1] = '\0';
+        lv_label_set_text(s_lage_hint, hint);
+    }
+
+    // Rohwerte-Anzeige (~5 Hz, nur bei Änderung)
+    uint32_t now = millis();
+    if (now - s_lage_last_values_ms >= 200) {
+        s_lage_last_values_ms = now;
+
+        // Kalibrier-Feedback nach 2 s wieder ausblenden
+        if (s_calib_feedback_until != 0 && now > s_calib_feedback_until) {
+            s_calib_feedback_until = 0;
+            lv_label_set_text(s_lage_calib_feedback, "");
+        }
+
+        int32_t rt = (int32_t)lroundf(s_lage_roll * 10.0f);
+        int32_t pt = (int32_t)lroundf(s_lage_pitch * 10.0f);
+        if (rt != s_lage_last_roll_tenths) {
+            s_lage_last_roll_tenths = rt;
+            lv_label_set_text_fmt(s_lage_roll_value, "X: %s%d.%d °",
+                                  rt < 0 ? "-" : "+", (int)abs(rt / 10), (int)abs(rt % 10));
+        }
+        if (pt != s_lage_last_pitch_tenths) {
+            s_lage_last_pitch_tenths = pt;
+            lv_label_set_text_fmt(s_lage_pitch_value, "Y: %s%d.%d °",
+                                  pt < 0 ? "-" : "+", (int)abs(pt / 10), (int)abs(pt % 10));
+        }
+    }
+}
+
 void ui_set_tank_level(float percent)
 {
     if (percent < 0.0f) percent = 0.0f;
@@ -586,6 +836,9 @@ void build_demo_ui(Display *disp, GT911 *tp)
 
     // Wassertank auf dem Tab "Tank" aufbauen (code-erzeugt, siehe oben)
     tank_ui_create();
+
+    // Fahrzeuglage (Chassis-Draufsicht) auf dem Tab "Lage" aufbauen
+    lage_ui_create();
 }
 
 void ui_task()

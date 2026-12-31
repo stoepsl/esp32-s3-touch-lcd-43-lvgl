@@ -6,16 +6,18 @@
  * (Wire) ist frei fuer den Slave.
  *
  * Protokoll (Master = ESP32-S3-Display, Bus GPIO8/9):
- *   Master: requestFrom(0x08, 5)
- *   Slave:  5 Bytes:
+ *   Master: requestFrom(0x08, 7)
+ *   Slave:  7 Bytes:
  *     int16 little-endian Temperatur * 10 (0,1 °C)
  *     1 Byte  LED-Zustand (0/1)
  *     int16 little-endian Neigungswinkel der X-Achse * 10 (0,1 °)
  *           + = +X-Seite des Nano zeigt nach unten, berechnet als atan2(-ax, az)
- *           (in Ruhe flach liegend: ax≈0, az≈+1 g → 0°)
+ *     int16 little-endian Neigungswinkel der Y-Achse * 10 (0,1 °)
+ *           + = +Y-Seite des Nano zeigt nach unten, berechnet als atan2(-ay, az)
+ *           (in Ruhe flach liegend: ax≈ay≈0, az≈+1 g → 0°)
  *   Master: write(0x01) = Kommando TOGGLE_LED
- *   Abwaertskompatibel: ein Master, der nur 3 Bytes anfordert, bekommt
- *   Temperatur + LED wie bisher.
+ *   Abwaertskompatibel: ein Master, der nur 3 oder 5 Bytes anfordert, bekommt
+ *   Temperatur + LED bzw. zusaetzlich Roll wie bisher.
  *
  * Wiring zum Waveshare ESP32-S3-Touch-LCD-4.3:
  *   Nano A4 (SDA) -> GPIO8,  Nano A5 (SCL) -> GPIO9,  GND -> GND
@@ -29,12 +31,13 @@
 
 static volatile int16_t s_tempTenths = 0; // Temperatur in 0,1 °C
 static volatile int16_t s_rollTenths = 0; // Neigung X-Achse in 0,1 °
+static volatile int16_t s_pitchTenths = 0; // Neigung Y-Achse in 0,1 °
 static bool s_htsOk = false;
 static bool s_imuOk = false;
 static bool s_ledOn = false;
 
-// Master liest 5 Bytes: int16 LE Temperatur * 10 + 1 Byte LED-Zustand
-// + int16 LE Neigungswinkel * 10
+// Master liest 7 Bytes: int16 LE Temperatur * 10 + 1 Byte LED-Zustand
+// + int16 LE Roll * 10 + int16 LE Pitch * 10
 static void onRequestHandler()
 {
     uint16_t raw = (uint16_t)s_tempTenths;
@@ -44,6 +47,9 @@ static void onRequestHandler()
     uint16_t roll = (uint16_t)s_rollTenths;
     Wire.write((uint8_t)(roll & 0xFF));
     Wire.write((uint8_t)(roll >> 8));
+    uint16_t pitch = (uint16_t)s_pitchTenths;
+    Wire.write((uint8_t)(pitch & 0xFF));
+    Wire.write((uint8_t)(pitch >> 8));
 }
 
 // Master schreibt Kommando-Byte: 0x01 = LED (LED_BUILTIN) umschalten
@@ -100,6 +106,9 @@ void loop()
             // Neigungswinkel der X-Achse: + = +X-Seite zeigt nach unten
             float rollDeg = atan2f(-ax, az) * 180.0f / (float)M_PI;
             s_rollTenths = (int16_t)lroundf(rollDeg * 10.0f);
+            // Neigungswinkel der Y-Achse: + = +Y-Seite zeigt nach unten
+            float pitchDeg = atan2f(-ay, az) * 180.0f / (float)M_PI;
+            s_pitchTenths = (int16_t)lroundf(pitchDeg * 10.0f);
         }
     }
 
@@ -115,6 +124,10 @@ void loop()
         Serial.print(s_rollTenths / 10.0f, 1);
         Serial.print(" ° (raw ");
         Serial.print(s_rollTenths);
+        Serial.print("), Neigung Y: ");
+        Serial.print(s_pitchTenths / 10.0f, 1);
+        Serial.print(" ° (raw ");
+        Serial.print(s_pitchTenths);
         Serial.println(")");
     }
     delay(5);

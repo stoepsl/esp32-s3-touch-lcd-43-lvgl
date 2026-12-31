@@ -40,6 +40,7 @@ Backlight-Schalter (über CH422G EXIO2/DISP) und Live-Touch-Koordinaten.
     ├── display.h/.cpp    RGB-LCD über esp_lcd, Backlight über CH422G
     ├── gt911.h/.cpp      GT911-Touch-Treiber (Reset-Sequenz, Punkt-Register 0x814E/0x814F)
     ├── lvgl_port.h/.cpp  LVGL-Portierung: Flush-Callback, Touch-Indev, Tick/Timer
+    ├── storage.h/.cpp    NVS-Persistenz der Nullpunkt-Kalibrierung (Preferences)
     ├── ui.h/.cpp         Glue: ruft ui_init() aus src/eez_ui auf und verdrahtet Events
     └── eez_ui/           VON EEZ STUDIO GENERIERT (ui.c/h, screens.c/h, ...) — nicht per Hand editieren
 ```
@@ -124,26 +125,59 @@ Schnittstellen für die realen Daten (werden aus `main.cpp` aufgerufen):
 - `ui_set_tank_motion(roll_deg, pitch_deg)` — Roll-Winkel steuert das
   Schwappen (+ = rechts tiefer, auf ±15° begrenzt); der erste Aufruf
   deaktiviert die Demo-Animation und blendet den Hinweis „(Demo-Werte)" aus.
-  `pitch_deg` ist reserviert (die 2D-Seitenansicht zeigt nur eine Kippachse).
+  `pitch_deg` ist für den Tank reserviert (die 2D-Seitenansicht zeigt nur
+  eine Kippachse).
+- `ui_set_attitude(roll_deg, pitch_deg)` — Fahrzeuglage auf dem Tab `Lage`
+  (physikalische Grade, unskaliert): steuert die Radfarben der
+  Chassis-Draufsicht und den Anhebe-Hinweis (siehe unten).
+
+**Tab „Lage“: Fahrzeuglage (code-erzeugt, `lage_ui_create()`):** Symbolische
+Draufsicht von oben — nur Boden (Chassis-Rechteck) + 4 Räder an den Ecken,
+mit „VORNE"-Marke oben. Die **Radfarbe** zeigt, wie stark die jeweilige Ecke
+nach unten hängt: **grün bei ~0°, gelb bei ~3°, rot ab ~6°** (Farbverlauf in
+`lage_color()`). Daneben ein Status („In Waage" / „Nicht in Waage", Schwelle
+`LAGE_LEVEL_DEG` = 1°) und ein **Anhebe-Hinweis** („vorne rechts anheben"
+etc.): Um in Waage zu stehen, muss die tiefe Seite angehoben werden.
+Vorzeichen-Konvention: `roll > 0` = +X-Seite (rechts) unten, `pitch > 0` =
++Y-Seite (vorne) unten — bei abweichender Einbaulage des Nano Vorzeichen in
+`main.cpp`/`ui.cpp` umdrehen. Bis die ersten Daten eintreffen, steht
+„(keine Lagedaten)".
+
+**Nullpunkt-Kalibrierung (persistent im NVS):** Neben der Fahrzeuglage liegt
+der Button **„Nullpunkt setzen"**. Er speichert die aktuell gemittelte Lage
+(EMA über die Rohwerte, ~0,3 s Einschwingzeit) als Offset im **NVS/Flash**
+(`src/storage.cpp`, Preferences-Namespace `lage`, Keys `roll_off`/`pitch_off`)
+— die Kalibrierung **übersteht Stromausfall** und wird bei jedem Boot geladen
+(serielle Meldung „Kalibrierung geladen: ..." bzw. „Keine Kalibrierung
+gespeichert"). Die Offsets werden in `main.cpp` von den Rohwerten abgezogen,
+bevor sie an Tank (`ui_set_tank_motion`) und Chassis (`ui_set_attitude`) gehen;
+Radfarben und Anhebe-Hinweis beziehen sich damit auf die korrigierte Lage.
+Geschrieben wird nur bei Button-Druck (Flash-Schonung), ein kurze
+Bestätigung („Nullpunkt gespeichert") erscheint 2 s im Display. Der
+**Füllstand des Tanks wird bewusst nicht persistiert** — er wird später live
+vom Arduino gelesen.
 
 **I2C-Protokoll mit dem Nano 33 BLE (implementiert):** Der Slave in
-`nano-i2c-slave/` liest das LSM9DS1-IMU (Beschleunigung X-Achse) mit ~20 Hz
-und berechnet den Neigungswinkel als `atan2(-ax, az)` (+ = +X-Seite des Nano
-zeigt nach unten; flach liegend = 0°). Der Master (`main.cpp`) pollt alle
-50 ms 5 Bytes:
+`nano-i2c-slave/` liest das LSM9DS1-IMU (Beschleunigung X- und Y-Achse) mit
+~20 Hz und berechnet die Neigungswinkel als `atan2(-ax, az)` bzw.
+`atan2(-ay, az)` (+ = entsprechende Seite des Nano zeigt nach unten;
+flach liegend = 0°). Der Master (`main.cpp`) pollt alle 50 ms 7 Bytes:
 
 | Byte | Inhalt |
 |---|---|
 | 0..1 | Temperatur, int16 little-endian in 0,1 °C |
 | 2 | LED-Zustand (0/1) |
-| 3..4 | Neigungswinkel X-Achse, int16 little-endian in 0,1° |
+| 3..4 | Neigungswinkel X-Achse (Roll), int16 little-endian in 0,1° |
+| 5..6 | Neigungswinkel Y-Achse (Pitch), int16 little-endian in 0,1° |
 
-Die Neigung wird in `main.cpp` über `NANO_ROLL_TO_TANK` (0,5) auf den Tank
+Die Roll-Neigung wird in `main.cpp` über `NANO_ROLL_TO_TANK` (0,5) auf den Tank
 abgebildet: 30° physische Neigung = 15° Tank-Maximum (Vorzeichen bei Bedarf
-umdrehen). Alte Slave-Firmware (nur 3 Bytes) wird erkannt — der Tank läuft
-dann weiter im Demo-Modus. **Beide Firmwares müssen geflasht sein:** Nano mit
-`pio run -t upload` im Ordner `nano-i2c-slave/` (Upload-Port `/dev/ttyACM0`),
-ESP32 wie oben beschrieben.
+umdrehen); `ui_set_attitude()` bekommt die unskalierten Grade für das Chassis.
+Ältere Slave-Firmware (3 oder 5 Bytes) wird erkannt — der Tank läuft dann im
+Demo-Modus bzw. das Chassis zeigt nur Links/Rechts. **Beide Firmwares müssen
+geflasht sein:** Nano mit `pio run -t upload` im Ordner `nano-i2c-slave/`
+(Upload-Port by-id, siehe `nano-i2c-slave/platformio.ini`), ESP32 wie oben
+beschrieben.
 
 **Achtung, Stand 30.12.2026:** `esp32-s3-touch-lcd-43-gui.eez-project` und
 `src/eez_ui/screens.c` sind auseinander gelaufen (JSON neuer als der letzte
@@ -193,6 +227,7 @@ CH422G OK (alle IO Ausgänge, Pegel high)
 LCD OK: 800x480 RGB565, 2 Framebuffer im PSRAM
 GT911 gefunden @ 0x5D, Produkt-ID '911', ...
 LVGL 9.6.0 initialisiert (800x480)
+Keine Kalibrierung gespeichert (Offset 0/0)   # oder: Kalibrierung geladen: roll=.. pitch=..
 Setup fertig.
 ```
 

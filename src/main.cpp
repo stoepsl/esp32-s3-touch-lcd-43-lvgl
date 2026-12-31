@@ -19,11 +19,33 @@
 #include "display.h"
 #include "gt911.h"
 #include "lvgl_port.h"
+#include "storage.h"
 #include "ui.h"
 
 // Abbildung der Nano-Neigung (X-Achse) auf den Tank: 0,5 bedeutet
 // 30° physische Neigung des Nano = 15° Tank-Neigung (Maximum, siehe ui.cpp).
 #define NANO_ROLL_TO_TANK 0.5f
+
+// ---------- Nullpunkt-Kalibrierung (persistent im NVS/Flash) ----------
+// Die Offsets werden von den Rohwerten abgezogen, bevor sie an Tank und
+// Chassis gehen. Gespeichert wird nur bei Button-Druck (Flash-Schonung).
+static float g_roll_offset = 0.0f;
+static float g_pitch_offset = 0.0f;
+// EMA über die Rohwerte für eine stabile Kalibrierungs-Erfassung (~0,3 s)
+static float g_calib_avg_roll = 0.0f;
+static float g_calib_avg_pitch = 0.0f;
+static bool g_calib_avg_init = false;
+
+// Callback des UI-Buttons "Nullpunkt setzen": aktuellen Lage-Mittelwert
+// als neuen Nullpunkt speichern.
+static void on_calibrate_clicked()
+{
+    g_roll_offset = g_calib_avg_roll;
+    g_pitch_offset = g_calib_avg_pitch;
+    storage_save_calibration(g_roll_offset, g_pitch_offset);
+    Serial.printf("Nullpunkt gespeichert: roll=%.2f pitch=%.2f\n",
+                  g_roll_offset, g_pitch_offset);
+}
 
 // Scannt den I2C-Bus und gibt alle gefundenen 7-Bit-Adressen aus (Diagnose).
 static void i2c_scan()
@@ -79,6 +101,18 @@ void setup()
     }
     build_demo_ui(&display, &touch);
 
+    // 6. Persistente Kalibrierung laden + Button-Callback registrieren
+    storage_init();
+    float ro = 0.0f, po = 0.0f;
+    if (storage_load_calibration(&ro, &po)) {
+        g_roll_offset = ro;
+        g_pitch_offset = po;
+        Serial.printf("Kalibrierung geladen: roll=%.2f pitch=%.2f\n", ro, po);
+    } else {
+        Serial.println("Keine Kalibrierung gespeichert (Offset 0/0)");
+    }
+    ui_set_calibrate_callback(on_calibrate_clicked);
+
     Serial.println("Setup fertig.");
 }
 
@@ -88,15 +122,16 @@ void loop()
     ui_task();   // Tick der EEZ-Studio-GUI (src/eez_ui)
 
     // Nano 33 BLE (I2C-Slave 0x08) pollen: Temperatur, LED und Neigungswinkel
-    // der X-Achse. Protokoll: 5 Bytes (int16 LE Temp*10, 1 Byte LED,
-    // int16 LE Roll*10 in 0,1°). Alte Slave-Firmware liefert nur 3 Bytes —
-    // dann läuft der Tank weiter im Demo-Modus.
+    // der X-/Y-Achse. Protokoll: 7 Bytes (int16 LE Temp*10, 1 Byte LED,
+    // int16 LE Roll*10, int16 LE Pitch*10 in 0,1°). Ältere Slave-Firmware
+    // liefert nur 3 oder 5 Bytes — dann läuft der Tank im Demo-Modus bzw.
+    // das Chassis ohne Pitch (nur Links/Rechts).
     static uint32_t lastPoll = 0;
     static uint32_t lastPrint = 0;
     static int16_t lastTempRaw = 0x7FFF;
     if (millis() - lastPoll >= 50) {
         lastPoll = millis();
-        uint8_t n = Wire.requestFrom(NANO_I2C_ADDR, (uint8_t)5);
+        uint8_t n = Wire.requestFrom(NANO_I2C_ADDR, (uint8_t)7);
         if (n >= 3) {
             uint8_t lo = Wire.read();
             uint8_t hi = Wire.read();
@@ -106,8 +141,8 @@ void loop()
                 lastTempRaw = raw;
                 ui_set_temperature(raw / 10.0f);
             }
-            float rollDeg = 0.0f;
-            bool haveRoll = false;
+            float rollDeg = 0.0f, pitchDeg = 0.0f;
+            bool haveRoll = false, havePitch = false;
             if (n >= 5) {
                 uint8_t rlo = Wire.read();
                 uint8_t rhi = Wire.read();
@@ -115,16 +150,40 @@ void loop()
                 rollDeg = rraw / 10.0f;
                 haveRoll = true;
             }
+            if (n >= 7) {
+                uint8_t plo = Wire.read();
+                uint8_t phi = Wire.read();
+                int16_t praw = (int16_t)((uint16_t)plo | ((uint16_t)phi << 8));
+                pitchDeg = praw / 10.0f;
+                havePitch = true;
+            }
             if (haveRoll) {
+                // Rohwerte für die Kalibrierungs-Erfassung mitteln (EMA)
+                if (!g_calib_avg_init) {
+                    g_calib_avg_roll = rollDeg;
+                    g_calib_avg_pitch = pitchDeg;
+                    g_calib_avg_init = true;
+                } else {
+                    g_calib_avg_roll += (rollDeg - g_calib_avg_roll) * 0.15f;
+                    g_calib_avg_pitch += (pitchDeg - g_calib_avg_pitch) * 0.15f;
+                }
+                // Kalibrier-Offsets abziehen, dann an Tank und Chassis geben
+                float corr_roll = rollDeg - g_roll_offset;
+                float corr_pitch = pitchDeg - g_pitch_offset;
                 // X-Achse des Nano auf die Tank-Neigung abbilden (der erste
                 // Aufruf beendet den Demo-Modus des Tanks)
-                ui_set_tank_motion(rollDeg * NANO_ROLL_TO_TANK, 0.0f);
+                ui_set_tank_motion(corr_roll * NANO_ROLL_TO_TANK, 0.0f);
+                // Chassis auf dem Tab "Lage": physikalische Grade (korrigiert),
+                // Farb-Schwellen dort beziehen sich auf reale Neigung
+                ui_set_attitude(corr_roll, corr_pitch);
             }
             if (millis() - lastPrint >= 500) {
                 lastPrint = millis();
-                Serial.printf("Nano 0x%02X: Temp %.1f C, LED %s, Neigung X %.1f °%s\n",
+                Serial.printf("Nano 0x%02X: Temp %.1f C, LED %s, Neigung X %.1f °, Y %.1f °%s%s\n",
                               NANO_I2C_ADDR, raw / 10.0f, led ? "an" : "aus",
-                              rollDeg, haveRoll ? "" : " (nur 3 Bytes — alte Slave-Firmware?)");
+                              rollDeg, pitchDeg,
+                              haveRoll ? "" : " (nur 3 Bytes — alte Slave-Firmware?)",
+                              havePitch ? "" : " (kein Pitch — Slave < 7 Bytes)");
             }
         } else if (millis() - lastPrint >= 500) {
             lastPrint = millis();
