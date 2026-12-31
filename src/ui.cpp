@@ -68,6 +68,8 @@ static void backlight_switch_cb(lv_event_t *e)
 #define TANK_FRAME_W       240
 #define TANK_FRAME_H       280
 #define TANK_BORDER        5
+#define TANK_RADIUS        20     // Radius der runden Außenecken in px
+#define TANK_RADIUS_INNER  (TANK_RADIUS - TANK_BORDER) // Innenradius der Wand-Kurve
 #define TANK_MAX_TILT_DEG  15.0f  // begrenzter Oberflächen-Winkel
 #define TANK_SPRING_K      0.05f  // 0.10 Federkonstante pro Update (~30 Hz)
 #define TANK_SPRING_D      0.10f  // 0.15 Dämpfung pro Update (~30 Hz)
@@ -84,8 +86,8 @@ static void backlight_switch_cb(lv_event_t *e)
 
 // ---------- Tanken (Unter-Tab): Nachfüll-Animation ----------
 #define REFILL_DROP_COUNT     6      // gleichzeitig fallende Tropfen
-#define REFILL_DROP_SIZE      6      // Tropfen-Durchmesser in px
-#define REFILL_GRAVITY        0.35f  // Fallbeschleunigung in px pro Update² (~30 Hz)
+#define REFILL_DROP_SIZE      10     // Tropfen-Durchmesser in px
+#define REFILL_GRAVITY        0.12f  // Fallbeschleunigung in px pro Update² (~30 Hz)
 #define REFILL_FILL_PER_DROP  1.5f   // Füllstand-Zuwachs pro Aufprall in %
 #define REFILL_START_FILL     15.0f  // Füllstand beim (Neu-)Start der Animation
 #define REFILL_FULL_PAUSE_MS  3000   // Pause bei 100 %, dann Neustart
@@ -154,6 +156,28 @@ static float tank_surface_y(const lv_area_t *coords, float xrel, float fill,
     return y;
 }
 
+// Obere/untere y-Grenze (absolut) der runden Wand-Ecken an Position xrel
+// (0..w-1, relativ zum Innenraum): Kreisbogen mit Radius TANK_RADIUS_INNER.
+// Außerhalb der Ecken gilt die volle Höhe.
+static void tank_wall_limits(const lv_area_t *coords, float xrel, float *top_abs, float *bot_abs)
+{
+    int32_t w = coords->x2 - coords->x1 + 1;
+    int32_t h = coords->y2 - coords->y1 + 1;
+    const float r = (float)TANK_RADIUS_INNER;
+    float top_rel = 0.0f;
+    float bot_rel = (float)(h - 1);
+    float dx = 0.0f;
+    if (xrel < r) dx = r - xrel;
+    else if (xrel > (w - 1) - r) dx = xrel - ((w - 1) - r);
+    if (dx > 0.0f && dx < r) {
+        float dy = sqrtf(r * r - dx * dx);
+        top_rel = r - dy;              // obere Wand-Kurve
+        bot_rel = (float)(h - 1 - r) + dy;  // untere Wand-Kurve
+    }
+    *top_abs = coords->y1 + top_rel;
+    *bot_abs = coords->y1 + bot_rel;
+}
+
 // Gemeinsame Zeichenroutine für beide Tanks: vertikale Streifen von der
 // (gewellten) Oberfläche bis zum Tankboden plus helle Oberflächen-Polylinie.
 // Läuft auf LV_EVENT_DRAW_MAIN, nachdem der (transparente) eigene Hintergrund
@@ -182,23 +206,35 @@ static void tank_draw_water(lv_event_t *e, float fill, float tilt_deg,
 
     for (int32_t x = 0; x < w; x += TANK_WAVE_STRIP) {
         int32_t x2 = LV_MIN(x + TANK_WAVE_STRIP - 1, w - 1);
-        float ysurf = tank_surface_y(&coords, (x + x2) / 2.0f, fill, tilt_deg, wave_amp, ph1, ph2);
+        float xc = (x + x2) / 2.0f;
+        float ysurf = tank_surface_y(&coords, xc, fill, tilt_deg, wave_amp, ph1, ph2);
+        // an den runden Ecken an der Wand-Kurve begrenzen
+        float wall_top, wall_bot;
+        tank_wall_limits(&coords, xc, &wall_top, &wall_bot);
+        float y_top = LV_MAX(ysurf, wall_top);
+        float y_bot = LV_MIN((float)coords.y2, wall_bot);
         lv_area_t a;
         a.x1 = coords.x1 + x;
         a.x2 = coords.x1 + x2;
-        a.y1 = (int32_t)lroundf(ysurf);
-        a.y2 = coords.y2;
+        a.y1 = (int32_t)lroundf(y_top);
+        a.y2 = (int32_t)lroundf(y_bot);
         if (a.y1 <= a.y2) {
             lv_draw_rect(layer, &rect_dsc, &a);
         }
+        float yl = tank_surface_y(&coords, (float)x, fill, tilt_deg, wave_amp, ph1, ph2);
+        float wtop, wbot;
+        tank_wall_limits(&coords, (float)x, &wtop, &wbot);
+        if (yl < wtop) yl = wtop;
         line_pts[pt_cnt].x = coords.x1 + x;
-        line_pts[pt_cnt].y = (lv_value_precise_t)lroundf(
-            tank_surface_y(&coords, (float)x, fill, tilt_deg, wave_amp, ph1, ph2));
+        line_pts[pt_cnt].y = (lv_value_precise_t)lroundf(yl);
         pt_cnt++;
     }
+    float yl_end = tank_surface_y(&coords, (float)(w - 1), fill, tilt_deg, wave_amp, ph1, ph2);
+    float wtop_end, wbot_end;
+    tank_wall_limits(&coords, (float)(w - 1), &wtop_end, &wbot_end);
+    if (yl_end < wtop_end) yl_end = wtop_end;
     line_pts[pt_cnt].x = coords.x2;
-    line_pts[pt_cnt].y = (lv_value_precise_t)lroundf(
-        tank_surface_y(&coords, (float)(w - 1), fill, tilt_deg, wave_amp, ph1, ph2));
+    line_pts[pt_cnt].y = (lv_value_precise_t)lroundf(yl_end);
     pt_cnt++;
 
     // helle Oberflächenlinie macht Wellen und Schwappen sichtbar
@@ -252,6 +288,10 @@ static void refill_water_draw_cb(lv_event_t *e)
 
 // Erzeugt Tankrahmen + Wasser-Objekt (transparent, Inhalt kommt aus dem
 // übergebenen Draw-Callback) und gibt das Wasser-Objekt zurück.
+// Die runden Außenecken werden rechnerisch in tank_draw_water() an der
+// Wand-Kurve begrenzt — bewusst OHNE clip_conner: Dessen Layer-/Maskenpfad
+// vertiefte den Render-Stack so stark, dass der Loop-Task überlief
+// (Stack canary watchpoint, Guru Meditation).
 static lv_obj_t *tank_frame_create(lv_obj_t *parent, lv_event_cb_t draw_cb)
 {
     lv_obj_t *frame = lv_obj_create(parent);
@@ -261,7 +301,7 @@ static lv_obj_t *tank_frame_create(lv_obj_t *parent, lv_event_cb_t draw_cb)
     lv_obj_set_style_bg_opa(frame, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(frame, lv_color_hex(0x9AA0A6), 0);
     lv_obj_set_style_border_width(frame, TANK_BORDER, 0);
-    lv_obj_set_style_radius(frame, 0, 0);
+    lv_obj_set_style_radius(frame, TANK_RADIUS, 0);   // runde Außenecken
     lv_obj_set_style_pad_all(frame, 0, 0);
     lv_obj_set_flag(frame, LV_OBJ_FLAG_CLICKABLE, false);
 
@@ -462,11 +502,12 @@ static void refill_update(uint32_t now)
         RefillDrop *d = &s_drops[i];
         if (!d->active) {
             // neu spawnen oberhalb des Tanks (gestaffelt, damit die
-            // Tropfen nacheinander eintreffen); y < 0 ist noch unsichtbar
+            // Tropfen nacheinander eintreffen); y < 0 ist noch unsichtbar.
+            // Nicht in die runden Ecken spawnen.
             d->active = true;
-            d->x = 1.0f + (float)(rand() % (w - REFILL_DROP_SIZE - 2));
+            d->x = TANK_RADIUS_INNER + (float)(rand() % (w - 2 * TANK_RADIUS_INNER - REFILL_DROP_SIZE));
             d->y = -(float)(rand() % 150);
-            d->vy = 1.0f;
+            d->vy = 0.6f;   // geringe Startgeschwindigkeit = langsamerer Fall
             continue;
         }
         d->vy += REFILL_GRAVITY;

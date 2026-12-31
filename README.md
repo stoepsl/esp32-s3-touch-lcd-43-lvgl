@@ -92,7 +92,9 @@ neu generierten `screens.c`, solange die Object-ID `tab_tank` besteht.
 Der Tab `Tank` enthält eine **Unter-Tabview** (ebenfalls code-erzeugt) mit
 zwei Seiten:
 
-- **„Tank“** — die Tank-Anzeige: Tank mit Skala (0/50/100 %), Füllstands- und
+- **„Tank“** — die Tank-Anzeige: Tank mit runden Außenecken (`TANK_RADIUS`;
+  Wasser und Tropfen werden rechnerisch an der inneren Wand-Kurve begrenzt,
+  `tank_wall_limits()`) mit Skala (0/50/100 %), Füllstands- und
   Neigungsanzeige, Startwert **50 % Füllstand**. Bis echte Sensordaten
   eintreffen, läuft eine **Demo-Animation**: Eine Feder-Dämpfer-Physik lässt
   die Wasseroberfläche mit Überschwingen zur Seite kippen (simulierte
@@ -230,4 +232,10 @@ Setup fertig.
 - **Backlight** hängt nicht an einem GPIO, sondern am CH422G (EXIO2, „DISP", high = an).
 - **Touch-Reset** läuft ebenfalls über den CH422G (EXIO1); INT (GPIO4) wird während des
   Reset low gezogen, damit der GT911 mit der I2C-Adresse **0x5D** bootet.
-- Tearing: 2 Framebuffer + Bounce-Buffer (10 Zeilen) im DRAM — wie im offiziellen Waveshare-Demo.
+- **Tearing:** 2 Framebuffer + Bounce-Buffer (10 Zeilen) im DRAM — wie im offiziellen Waveshare-Demo.
+- **Loop-Task-Stack 16K** (`-DARDUINO_LOOP_STACK_SIZE=16384` in `platformio.ini`):
+  Die tiefe Tabview-Verschachtelung plus LVGL-Renderpfade überlud den
+  8K-Standard-Stack („Stack canary watchpoint triggered", Guru Meditation mit
+  Reset-Schleife). LVGL-`clip_corner` vermeiden — dessen Layer-/Maskenpfad
+  vertieft den Render-Stack zusätzlich; runde Ecken werden stattdessen
+  rechnerisch in `tank_wall_limits()` begrenzt.
