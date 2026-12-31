@@ -23,8 +23,8 @@ Das Projekt ist mit Mistral Vibe gecodet.
    Indev-Callback, 2 Partial-Puffer à 800×40 Pixel im PSRAM
 
 Die Demo-UI (in EEZ Studio bearbeitet, generiert nach `src/eez_ui/`, Glue in `src/ui.cpp`)
-zeigt: Titel, Klick-Button mit Zähler, Slider mit Arc-Anzeige (Temperatur vom Nano 33 BLE),
-Backlight-Schalter (über CH422G EXIO2/DISP) und Live-Touch-Koordinaten.
+zeigt: Titel, Temperatur-Karte mit Slider (Wert vom Nano 33 BLE) und das
+Tabview mit den Tabs Main, Lage, Tank und Konfig.
 
 ## Projektstruktur
 
@@ -201,10 +201,10 @@ EEZ-Build, u. a. andere Positionen auf dem Tab `Main`). Der nächste
 Firmware ansprechen soll, braucht in EEZ Studio eine eindeutige **Object ID**
 (Property „identifier", z. B. `temp_slider`). Der generierte Code stellt alle
 Widgets als Felder des globalen Structs `objects` bereit (`screens.h`):
-`objects.temp_slider`, `objects.btn`, `objects.touch_label`, ... In
-`src/ui.cpp` werden darüber die Events verdrahtet (Button-Zähler,
-Temperatur-Slider, Backlight-Switch, Touch-Anzeige) und `ui_set_temperature()`
-befüllt Slider/Arc/Label. `main.cpp` ruft `ui_init()` (über `build_demo_ui()`)
+`objects.temp_slider`, ... In
+`src/ui.cpp` werden darüber die Events verdrahtet (Temperatur-Slider) und
+`ui_set_temperature()` befüllt Slider und Label. `main.cpp` ruft `ui_init()`
+(über `build_demo_ui()`)
 und in `loop()` `ui_task()` (= `ui_tick()`).
 
  Beim Umbenennen/Löschen von Object-IDs denkt der EEZ-Build die `objects`-Felder

@@ -7,10 +7,8 @@
 // objects.<identifier> je Widget, ui_init()/ui_tick()/loadScreen().
 // Vorhandene Objekte siehe screens.h (main, tabview, tab_main, tab_lage,
 // tab_tank, tab_konfig, title, card_temp, temp_title, temp_label,
-// temp_slider, card_sw, backlight_switch).
+// temp_slider).
 #include "eez_ui/ui.h"
-
-static Display *s_display = nullptr;
 
 // ---------- Temperatur-Slider (Werte vom Nano 33 BLE per I2C) ----------
 // Bereich -20,0..+40,0 °C in 0,1-°C-Schritten (int32 in Zehnteln)
@@ -34,21 +32,6 @@ static void temp_slider_event_cb(lv_event_t *e)
 void ui_set_temperature(float temp_c)
 {
     set_temp_widgets((int32_t)lroundf(temp_c * 10.0f));
-}
-
-// ---------- Switch -> Backlight ----------
-static void backlight_switch_cb(lv_event_t *e)
-{
-    lv_obj_t *sw = lv_event_get_target_obj(e);
-    bool on = lv_obj_has_state(sw, LV_STATE_CHECKED);
-    s_display->backlight(on);
-    if (on) {
-        // EXIO2 (DISP) low versetzt das ST7262 in Standby: Die Frames während
-        // der Backlight-Aus-Phase wurden nicht ins Panel-GRAM übernommen.
-        // Beim Einschalten komplettes Neuzeichnen anstoßen, sonst bleiben
-        // Stale-/Mischbilder (LVGL zeichnet sonst nur geänderte Bereiche neu).
-        lv_obj_invalidate(lv_screen_active());
-    }
 }
 
 // ---------- Wassertank (Tab "Tank") ----------
@@ -825,14 +808,13 @@ void ui_set_tank_motion(float roll_deg, float pitch_deg)
 void build_demo_ui(Display *disp, GT911 *tp)
 {
     (void)tp;
-    s_display = disp;
+    (void)disp;
 
     // Screen + alle Widgets erzeugen (füllt objects.*), Screen laden
     ui_init();
 
     // Events an die EEZ-generierten Objekte hängen
     lv_obj_add_event_cb(objects.temp_slider, temp_slider_event_cb, LV_EVENT_VALUE_CHANGED, nullptr);
-    lv_obj_add_event_cb(objects.backlight_switch, backlight_switch_cb, LV_EVENT_VALUE_CHANGED, nullptr);
 
     // Wassertank auf dem Tab "Tank" aufbauen (code-erzeugt, siehe oben)
     tank_ui_create();

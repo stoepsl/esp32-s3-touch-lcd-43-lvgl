@@ -104,28 +104,6 @@ void create_screen_main() {
                                 }
                             }
                         }
-                        {
-                            // card_sw
-                            lv_obj_t *obj = lv_obj_create(parent_obj);
-                            objects.card_sw = obj;
-                            lv_obj_set_pos(obj, 630, 378);
-                            lv_obj_set_size(obj, 151, 90);
-                            lv_obj_set_style_bg_color(obj, lv_color_hex(0x1f2630), LV_PART_MAIN | LV_STATE_DEFAULT);
-                            lv_obj_set_style_bg_opa(obj, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-                            lv_obj_set_style_radius(obj, 12, LV_PART_MAIN | LV_STATE_DEFAULT);
-                            lv_obj_set_style_border_width(obj, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-                            {
-                                lv_obj_t *parent_obj = obj;
-                                {
-                                    // backlight_switch
-                                    lv_obj_t *obj = lv_switch_create(parent_obj);
-                                    objects.backlight_switch = obj;
-                                    lv_obj_set_pos(obj, 32, 11);
-                                    lv_obj_set_size(obj, 64, 32);
-                                    lv_obj_add_state(obj, LV_STATE_CHECKED);
-                                }
-                            }
-                        }
                     }
                 }
                 {
