@@ -88,17 +88,33 @@ Schwappen müssen pro Frame neu gezeichnet werden (Custom-Draw auf
 `LV_EVENT_DRAW_MAIN` mit `lv_draw_rect`/`lv_draw_line`),
 das kann EEZ Studio nicht abbilden. Die Darstellung überlebt deshalb auch einen
 neu generierten `screens.c`, solange die Object-ID `tab_tank` besteht.
-Dargestellt ist ein Tank mit Skala (0/50/100 %), Füllstands- und Neigungsanzeige.
-Startwert: **50 % Füllstand**. Bis echte Sensordaten eintreffen, läuft eine
-**Demo-Animation**: Eine Feder-Dämpfer-Physik lässt die Wasseroberfläche mit
-Überschwingen zur Seite kippen (simulierte Bewegung des Arduino).
-Die Oberfläche trägt zusätzlich **Wellen**: zwei gegenläufig laufende
-Sinuswellen (λ ≈ 120 px und 67 px), gezeichnet als 3-px-Wassersäulen plus
-glatte Oberflächen-Polylinie. Die Amplitude koppelt an das Schwapp-Tempo
-(Neigungsgeschwindigkeit): bei Bewegung bis zu 9 px. **Ohne Lageänderung
-ruht das Wasser vollständig** — keine Wellen, kein Neuzeichnen. Eine
-EMA-Glättung plus Tote Zone (0,5°) filtert das Zittern des IMU, damit
-Sensorrauschen nicht als Bewegung gilt.
+
+Der Tab `Tank` enthält eine **Unter-Tabview** (ebenfalls code-erzeugt) mit
+zwei Seiten:
+
+- **„Tank“** — die Tank-Anzeige: Tank mit Skala (0/50/100 %), Füllstands- und
+  Neigungsanzeige, Startwert **50 % Füllstand**. Bis echte Sensordaten
+  eintreffen, läuft eine **Demo-Animation**: Eine Feder-Dämpfer-Physik lässt
+  die Wasseroberfläche mit Überschwingen zur Seite kippen (simulierte
+  Bewegung des Arduino). Die Oberfläche trägt **Wellen**: zwei gegenläufig
+  laufende Sinuswellen (λ ≈ 120 px und 67 px), gezeichnet als 3-px-Wassersäulen
+  plus glatte Oberflächen-Polylinie. Die Amplitude koppelt an das
+  Schwapp-Tempo, und jeder akzeptierte Lage-Impuls regt zusätzlich einen
+  **Wellen-Kick** an (`TANK_WAVE_KICK_MIN`/`TANK_WAVE_KICK_GAIN`) — so erzeugen
+  schon kleine Bewegungen des Arduino starke Ausschläge.
+  **Ohne Lageänderung ruht das Wasser vollständig** — keine Wellen, kein
+  Neuzeichnen, allerdings erst nach einer einstellbaren **Nachschwingzeit**
+  (`TANK_REST_HOLD_MS`, 10 s): Die Wellen klingen sichtbar aus, bevor die Ruhe
+  eintritt; jede neue Bewegung setzt die Zeit zurück. Eine EMA-Glättung plus
+  einstellbare Tote Zone (`TANK_MOTION_DEADBAND_DEG`) filtert das Zittern des
+  IMU, damit Sensorrauschen nicht als Bewegung gilt.
+- **„Tanken“** — **Nachfüll-Animation** (Demo, Endlos-Loop): Tropfen fallen
+  von oben in einen eigenen Tank, jeder Aufprall lässt den Wasserspiegel
+  steigen (`REFILL_FILL_PER_DROP`) und erzeugt Wellen. Bei 100 % folgt eine
+  Pause (`REFILL_FULL_PAUSE_MS`), dann startet die Animation von vorn
+  (`REFILL_START_FILL`). Läuft nur, während der Unter-Tab sichtbar ist.
+  Alle Konstanten stehen als `REFILL_*`-Defines in `src/ui.cpp`.
+
 Schnittstellen für die realen Daten (werden aus `main.cpp` aufgerufen):
 
 - `ui_set_tank_level(percent)` — Füllstand 0..100 % (weiche Nachführung);

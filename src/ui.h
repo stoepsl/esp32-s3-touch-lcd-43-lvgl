@@ -22,9 +22,12 @@ void ui_set_tank_level(float percent);
 // Lagedaten des Arduino: Roll-Winkel in Grad steuert das Schwappen der
 // Wasseroberfläche (+ = rechts tiefer, auf ±15° begrenzt). Der erste Aufruf
 // deaktiviert die Demo-Animation. pitch_deg ist reserviert (2D-Seitenansicht
-// zeigt nur eine Kippachse). Kleine Änderungen (< 0,5°) werden über eine
-// Tote Zone als Ruhe interpretiert — ohne Lageänderung ruht das Wasser
-// vollständig (keine Wellen, kein Neuzeichnen).
+// zeigt nur eine Kippachse). Kleine Änderungen werden über eine
+// einstellbare Tote Zone als Ruhe interpretiert — ohne Lageänderung ruht
+// das Wasser nach einer Nachschwingzeit (TANK_REST_HOLD_MS) vollständig
+// (keine Wellen, kein Neuzeichnen). Jeder akzeptierte Impuls regt zusätzlich
+// einen Wellen-Kick an, sodass schon kleine Bewegungen starke Wellen
+// erzeugen (TANK_WAVE_KICK_MIN/TANK_WAVE_KICK_GAIN in ui.cpp).
 void ui_set_tank_motion(float roll_deg, float pitch_deg);
 
 // In loop() aufrufen: Tick des EEZ-generierten Codes (ui_tick()).

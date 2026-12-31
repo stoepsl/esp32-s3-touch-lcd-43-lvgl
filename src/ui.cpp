@@ -57,24 +57,40 @@ static void backlight_switch_cb(lv_event_t *e)
 // Eltern-Objekt ist objects.tab_tank aus dem EEZ-generierten Code — die
 // Darstellung überlebt so auch ein neu generiertes screens.c, solange die
 // Object-ID "tab_tank" im EEZ-Projekt besteht.
-// Später liefern ui_set_tank_level()/ui_set_tank_motion() die realen Daten
-// des Arduino (Füllstand + Lagesensoren); bis dahin läuft eine Demo-Animation.
+// Der Tab "Tank" enthält eine Unter-Tabview mit zwei Seiten:
+//   "Tank"   — die Tank-Anzeige (Füllstand + Schwappen aus den Lagedaten)
+//   "Tanken" — Nachfüll-Animation: Tropfen fallen von oben, jeder Aufprall
+//              lässt den Wasserspiegel steigen (Endlos-Loop, Demo)
+// Gespeist wird die Tank-Anzeige über ui_set_tank_level()/ui_set_tank_motion().
 
 #define TANK_FRAME_X       260
 #define TANK_FRAME_Y       70
 #define TANK_FRAME_W       240
 #define TANK_FRAME_H       280
-#define TANK_BORDER        3
+#define TANK_BORDER        5
 #define TANK_MAX_TILT_DEG  15.0f  // begrenzter Oberflächen-Winkel
-#define TANK_SPRING_K      0.10f  // Federkonstante pro Update (~30 Hz)
-#define TANK_SPRING_D      0.15f  // Dämpfung pro Update (~30 Hz)
+#define TANK_SPRING_K      0.05f  // 0.10 Federkonstante pro Update (~30 Hz)
+#define TANK_SPRING_D      0.10f  // 0.15 Dämpfung pro Update (~30 Hz)
 #define TANK_WAVE_STRIP    3      // Breite eines Wassersäulen-Streifens in px
-#define TANK_WAVE_GAIN     10.0f  // px Amplitude pro (Grad/Update) Schwapp-Tempo
-#define TANK_WAVE_MAX      9.0f   // Amplituden-Begrenzung in px
+#define TANK_WAVE_GAIN     20.0f  // 10 px Amplitude pro (Grad/Update) Schwapp-Tempo
+#define TANK_WAVE_MAX      20.0f   // 9 Amplituden-Begrenzung in px
 #define TANK_WAVE_K1       0.0524f // Wellenzahl 2π/120 px
 #define TANK_WAVE_K2       0.0938f // Wellenzahl 2π/67 px
-#define TANK_MOTION_DEADBAND_DEG 0.5f // Tote Zone gegen IMU-Zittern (Tank-Grad)
-#define TANK_ROLL_EMA_ALPHA 0.25f // Glättung der Lage-Werte (bei ~20 Hz Aufruf)
+#define TANK_MOTION_DEADBAND_DEG 0.1f // Tote Zone gegen IMU-Zittern (Tank-Grad)
+#define TANK_ROLL_EMA_ALPHA 0.15f // 0.25 Glättung der Lage-Werte (bei ~20 Hz Aufruf)
+#define TANK_REST_HOLD_MS  10000   // Nachschwingzeit in ms, bevor das Wasser ganz ruhigt
+#define TANK_WAVE_KICK_MIN   8.0f  // Mindest-Wellenamplitude pro Lage-Impuls in px
+#define TANK_WAVE_KICK_GAIN  8.0f  // zusätzliche px Wellenamplitude pro Grad Änderung
+
+// ---------- Tanken (Unter-Tab): Nachfüll-Animation ----------
+#define REFILL_DROP_COUNT     6      // gleichzeitig fallende Tropfen
+#define REFILL_DROP_SIZE      6      // Tropfen-Durchmesser in px
+#define REFILL_GRAVITY        0.35f  // Fallbeschleunigung in px pro Update² (~30 Hz)
+#define REFILL_FILL_PER_DROP  1.5f   // Füllstand-Zuwachs pro Aufprall in %
+#define REFILL_START_FILL     15.0f  // Füllstand beim (Neu-)Start der Animation
+#define REFILL_FULL_PAUSE_MS  3000   // Pause bei 100 %, dann Neustart
+#define REFILL_WAVE_KICK      5.0f   // Wellenamplitude pro Tropfen-Aufprall in px
+#define REFILL_WAVE_MAX       12.0f  // Wellenamplitude-Begrenzung in px
 
 static lv_obj_t *s_tank_water = nullptr;
 static lv_obj_t *s_tank_level_value = nullptr;
@@ -92,6 +108,21 @@ static float s_wave_phase1 = 0.0f;  // Phase Welle 1 (läuft nach rechts)
 static float s_wave_phase2 = 0.0f;  // Phase Welle 2 (läuft nach links)
 static float s_roll_filtered = 0.0f; // geglätteter Lage-Wert (EMA)
 static bool s_tank_rest = false;    // true: Wasser ruht, kein Neuzeichnen
+static uint32_t s_calm_since = 0;   // Beginn der ruhigen Phase (0 = keine)
+
+// Unter-Tabview im Tab "Tank" (Index 0 = "Tank", Index 1 = "Tanken")
+static lv_obj_t *s_sub_tabview = nullptr;
+
+// Tanken-Animation: eigener Tank mit eigenem Füllstand und eigenen Tropfen
+static lv_obj_t *s_refill_water = nullptr;
+static lv_obj_t *s_refill_level_value = nullptr;
+static float s_refill_fill = REFILL_START_FILL;
+static float s_refill_wave_amp = 0.0f;
+static float s_refill_ph1 = 0.0f;
+static float s_refill_ph2 = 0.0f;
+static uint32_t s_refill_full_since = 0;  // Beginn der Voll-Pause (0 = keine)
+typedef struct { float x, y, vy; bool active; } RefillDrop;
+static RefillDrop s_drops[REFILL_DROP_COUNT];
 
 static lv_obj_t *tank_label(lv_obj_t *parent, const char *txt, int32_t x, int32_t y,
                             const lv_font_t *font, uint32_t color)
@@ -106,31 +137,34 @@ static lv_obj_t *tank_label(lv_obj_t *parent, const char *txt, int32_t x, int32_
 
 // Oberflächenhöhe (absolute y-Koordinate) an Position xrel (0..w) im Tank:
 // Neigungs-Gerade + zwei gegenläufig laufende Sinuswellen, auf den Tank
-// begrenzt (vereinfacht: kein Überlaufen simuliert).
-static float tank_surface_y(const lv_area_t *coords, float xrel)
+// begrenzt (vereinfacht: kein Überlaufen simuliert). Wird von beiden Tanks
+// (Tank-Anzeige und Tanken-Animation) gemeinsam genutzt.
+static float tank_surface_y(const lv_area_t *coords, float xrel, float fill,
+                            float tilt_deg, float wave_amp, float ph1, float ph2)
 {
     int32_t w = coords->x2 - coords->x1 + 1;
     int32_t h = coords->y2 - coords->y1 + 1;
-    float base = coords->y2 - (s_fill / 100.0f) * h
-               + tanf(s_tilt * (float)M_PI / 180.0f) * (xrel - w / 2.0f);
-    float wave = s_wave_amp * (0.7f * sinf(xrel * TANK_WAVE_K1 - s_wave_phase1)
-                             + 0.3f * sinf(xrel * TANK_WAVE_K2 + s_wave_phase2));
+    float base = coords->y2 - (fill / 100.0f) * h
+               + tanf(tilt_deg * (float)M_PI / 180.0f) * (xrel - w / 2.0f);
+    float wave = wave_amp * (0.7f * sinf(xrel * TANK_WAVE_K1 - ph1)
+                           + 0.3f * sinf(xrel * TANK_WAVE_K2 + ph2));
     float y = base + wave;
     if (y < coords->y1) y = coords->y1;
     if (y > coords->y2) y = coords->y2;
     return y;
 }
 
-// Zeichnet den Wasserstand innerhalb der Koordinaten des Wasser-Objekts:
-// vertikale Streifen von der (gewellten) Oberfläche bis zum Tankboden plus
-// eine helle Oberflächen-Polylinie. Läuft auf LV_EVENT_DRAW_MAIN, nachdem
-// der (transparente) eigene Hintergrund des Objekts gezeichnet wurde;
-// Draw-Tasks werden automatisch auf den Clip-Bereich beschnitten.
-static void tank_water_draw_cb(lv_event_t *e)
+// Gemeinsame Zeichenroutine für beide Tanks: vertikale Streifen von der
+// (gewellten) Oberfläche bis zum Tankboden plus helle Oberflächen-Polylinie.
+// Läuft auf LV_EVENT_DRAW_MAIN, nachdem der (transparente) eigene Hintergrund
+// des Objekts gezeichnet wurde; Draw-Tasks werden automatisch auf den
+// Clip-Bereich beschnitten.
+static void tank_draw_water(lv_event_t *e, float fill, float tilt_deg,
+                            float wave_amp, float ph1, float ph2)
 {
     lv_obj_t *obj = lv_event_get_current_target_obj(e);
     lv_layer_t *layer = lv_event_get_layer(e);
-    if (layer == nullptr || s_fill <= 0.5f) return;
+    if (layer == nullptr || fill <= 0.5f) return;
 
     lv_area_t coords;
     lv_obj_get_coords(obj, &coords);
@@ -148,7 +182,7 @@ static void tank_water_draw_cb(lv_event_t *e)
 
     for (int32_t x = 0; x < w; x += TANK_WAVE_STRIP) {
         int32_t x2 = LV_MIN(x + TANK_WAVE_STRIP - 1, w - 1);
-        float ysurf = tank_surface_y(&coords, (x + x2) / 2.0f);
+        float ysurf = tank_surface_y(&coords, (x + x2) / 2.0f, fill, tilt_deg, wave_amp, ph1, ph2);
         lv_area_t a;
         a.x1 = coords.x1 + x;
         a.x2 = coords.x1 + x2;
@@ -158,11 +192,13 @@ static void tank_water_draw_cb(lv_event_t *e)
             lv_draw_rect(layer, &rect_dsc, &a);
         }
         line_pts[pt_cnt].x = coords.x1 + x;
-        line_pts[pt_cnt].y = (lv_value_precise_t)lroundf(tank_surface_y(&coords, (float)x));
+        line_pts[pt_cnt].y = (lv_value_precise_t)lroundf(
+            tank_surface_y(&coords, (float)x, fill, tilt_deg, wave_amp, ph1, ph2));
         pt_cnt++;
     }
     line_pts[pt_cnt].x = coords.x2;
-    line_pts[pt_cnt].y = (lv_value_precise_t)lroundf(tank_surface_y(&coords, (float)(w - 1)));
+    line_pts[pt_cnt].y = (lv_value_precise_t)lroundf(
+        tank_surface_y(&coords, (float)(w - 1), fill, tilt_deg, wave_amp, ph1, ph2));
     pt_cnt++;
 
     // helle Oberflächenlinie macht Wellen und Schwappen sichtbar
@@ -177,15 +213,48 @@ static void tank_water_draw_cb(lv_event_t *e)
     lv_draw_line(layer, &line_dsc);
 }
 
-static void tank_ui_create()
+// Tank-Anzeige: Wasser aus den globalen Tank-Zustandswerten
+static void tank_water_draw_cb(lv_event_t *e)
 {
-    lv_obj_t *tab = objects.tab_tank;
+    tank_draw_water(e, s_fill, s_tilt, s_wave_amp, s_wave_phase1, s_wave_phase2);
+}
 
-    lv_obj_t *title = tank_label(tab, "Wassertank", 0, 0, &lv_font_montserrat_28, 0xE8EAED);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 12);
+// Tanken-Tank: Wasser aus dem Refill-Zustand plus fallende Tropfen
+static void refill_water_draw_cb(lv_event_t *e)
+{
+    tank_draw_water(e, s_refill_fill, 0.0f, s_refill_wave_amp, s_refill_ph1, s_refill_ph2);
 
-    // Tankrahmen; der Innenraum (Content Area) ist die Zeichenfläche des Wassers
-    lv_obj_t *frame = lv_obj_create(tab);
+    lv_obj_t *obj = lv_event_get_current_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    if (layer == nullptr) return;
+
+    lv_area_t coords;
+    lv_obj_get_coords(obj, &coords);
+
+    // Tropfen als kleine Kreise (Rechteck mit Radius = halber Größe)
+    lv_draw_rect_dsc_t drop_dsc;
+    lv_draw_rect_dsc_init(&drop_dsc);
+    drop_dsc.base.layer = layer;
+    drop_dsc.bg_color = lv_color_hex(0xBBDEFB);
+    drop_dsc.bg_opa = LV_OPA_COVER;
+    drop_dsc.radius = REFILL_DROP_SIZE / 2;
+
+    for (int i = 0; i < REFILL_DROP_COUNT; i++) {
+        if (!s_drops[i].active || s_drops[i].y < 0) continue;
+        lv_area_t a;
+        a.x1 = coords.x1 + (int32_t)lroundf(s_drops[i].x);
+        a.y1 = coords.y1 + (int32_t)lroundf(s_drops[i].y);
+        a.x2 = a.x1 + REFILL_DROP_SIZE - 1;
+        a.y2 = a.y1 + REFILL_DROP_SIZE - 1;
+        lv_draw_rect(layer, &drop_dsc, &a);
+    }
+}
+
+// Erzeugt Tankrahmen + Wasser-Objekt (transparent, Inhalt kommt aus dem
+// übergebenen Draw-Callback) und gibt das Wasser-Objekt zurück.
+static lv_obj_t *tank_frame_create(lv_obj_t *parent, lv_event_cb_t draw_cb)
+{
+    lv_obj_t *frame = lv_obj_create(parent);
     lv_obj_set_pos(frame, TANK_FRAME_X, TANK_FRAME_Y);
     lv_obj_set_size(frame, TANK_FRAME_W, TANK_FRAME_H);
     lv_obj_set_style_bg_color(frame, lv_color_hex(0x0E141B), 0);
@@ -196,15 +265,57 @@ static void tank_ui_create()
     lv_obj_set_style_pad_all(frame, 0, 0);
     lv_obj_set_flag(frame, LV_OBJ_FLAG_CLICKABLE, false);
 
-    // Wasser: transparenter Hintergrund, Inhalt kommt aus tank_water_draw_cb()
-    s_tank_water = lv_obj_create(frame);
-    lv_obj_set_pos(s_tank_water, 0, 0);
-    lv_obj_set_size(s_tank_water, TANK_FRAME_W - 2 * TANK_BORDER, TANK_FRAME_H - 2 * TANK_BORDER);
-    lv_obj_set_style_bg_opa(s_tank_water, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_tank_water, 0, 0);
-    lv_obj_set_style_pad_all(s_tank_water, 0, 0);
-    lv_obj_set_flag(s_tank_water, LV_OBJ_FLAG_CLICKABLE, false);
-    lv_obj_add_event_cb(s_tank_water, tank_water_draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+    lv_obj_t *water = lv_obj_create(frame);
+    lv_obj_set_pos(water, 0, 0);
+    lv_obj_set_size(water, TANK_FRAME_W - 2 * TANK_BORDER, TANK_FRAME_H - 2 * TANK_BORDER);
+    lv_obj_set_style_bg_opa(water, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(water, 0, 0);
+    lv_obj_set_style_pad_all(water, 0, 0);
+    lv_obj_set_flag(water, LV_OBJ_FLAG_CLICKABLE, false);
+    lv_obj_add_event_cb(water, draw_cb, LV_EVENT_DRAW_MAIN, nullptr);
+    return water;
+}
+
+// Zweiter Unter-Tab "Tanken": Tank mit Nachfüll-Animation
+static void refill_ui_create(lv_obj_t *tab)
+{
+    lv_obj_t *title = tank_label(tab, "Tanken", 0, 0, &lv_font_montserrat_28, 0xE8EAED);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 12);
+
+    s_refill_water = tank_frame_create(tab, refill_water_draw_cb);
+
+    // Skala links am Tank
+    tank_label(tab, "100 %", TANK_FRAME_X - 64, TANK_FRAME_Y, &lv_font_montserrat_14, 0x9AA0A6);
+    tank_label(tab, "50 %", TANK_FRAME_X - 64, TANK_FRAME_Y + TANK_FRAME_H / 2 - 9, &lv_font_montserrat_14, 0x9AA0A6);
+    tank_label(tab, "0 %", TANK_FRAME_X - 64, TANK_FRAME_Y + TANK_FRAME_H - 18, &lv_font_montserrat_14, 0x9AA0A6);
+
+    // rechte Spalte: Füllstand + Hinweis
+    const int32_t rx = TANK_FRAME_X + TANK_FRAME_W + 28;
+    tank_label(tab, "Füllstand", rx, TANK_FRAME_Y + 36, &lv_font_montserrat_14, 0x9AA0A6);
+    s_refill_level_value = tank_label(tab, "15 %", rx, TANK_FRAME_Y + 56, &lv_font_montserrat_28, 0xFFFFFF);
+    tank_label(tab, "(Demo-Animation)", rx, TANK_FRAME_Y + 116, &lv_font_montserrat_14, 0x9AA0A6);
+}
+
+static void tank_ui_create()
+{
+    // Unter-Tabview im Tab "Tank": "Tank" (bisherige Anzeige) und "Tanken"
+    // (Nachfüll-Animation). Das Seiten-Padding des Themes wird auf 0 gesetzt,
+    // damit die absoluten Positionen weiter passen.
+    s_sub_tabview = lv_tabview_create(objects.tab_tank);
+    lv_obj_set_pos(s_sub_tabview, 0, 0);
+    lv_obj_set_size(s_sub_tabview, LV_PCT(100), LV_PCT(100));
+    lv_tabview_set_tab_bar_position(s_sub_tabview, LV_DIR_TOP);
+    lv_tabview_set_tab_bar_size(s_sub_tabview, 36);
+    lv_obj_t *tab = lv_tabview_add_tab(s_sub_tabview, "Tank");
+    lv_obj_t *tab_refill = lv_tabview_add_tab(s_sub_tabview, "Tanken");
+    lv_obj_set_style_pad_all(tab, 0, 0);
+    lv_obj_set_style_pad_all(tab_refill, 0, 0);
+
+    lv_obj_t *title = tank_label(tab, "Wassertank", 0, 0, &lv_font_montserrat_28, 0xE8EAED);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 12);
+
+    // Tankrahmen + Wasser (Innenraum = Zeichenfläche des Wassers)
+    s_tank_water = tank_frame_create(tab, tank_water_draw_cb);
 
     // Skala links am Tank
     tank_label(tab, "100 %", TANK_FRAME_X - 64, TANK_FRAME_Y, &lv_font_montserrat_14, 0x9AA0A6);
@@ -218,6 +329,9 @@ static void tank_ui_create()
     tank_label(tab, "Neigung", rx, TANK_FRAME_Y + 116, &lv_font_montserrat_14, 0x9AA0A6);
     s_tank_tilt_value = tank_label(tab, "+0.0 °", rx, TANK_FRAME_Y + 136, &lv_font_montserrat_28, 0xFFFFFF);
     s_tank_demo_hint = tank_label(tab, "(Demo-Werte)", rx, TANK_FRAME_Y + 186, &lv_font_montserrat_14, 0x9AA0A6);
+
+    // Zweiter Unter-Tab: Tanken-Animation
+    refill_ui_create(tab_refill);
 }
 
 // Physik/Animation des Tanks, aus ui_task() aufgerufen (auf ~30 Hz gedrosselt).
@@ -243,15 +357,18 @@ static void tank_update()
     // Füllstand weich nachführen
     s_fill += (s_fill_target - s_fill) * 0.10f;
 
-    // Ruhe-Erkennung: Ohne Schwapp-Energie (Ziel erreicht, Füllstand
-    // settled, Wellen abgeklungen) ruht das Wasser komplett — keine
-    // Wellenanimation und kein Neuzeichnen. Der Demo-Modus animiert immer.
-    bool energized = s_tank_demo
-                  || fabsf(s_tilt_vel) > 0.03f
-                  || fabsf(s_tilt_target - s_tilt) > 0.1f
-                  || fabsf(s_fill_target - s_fill) > 0.1f
-                  || s_wave_amp > 0.5f;
-    if (energized) {
+    // Ruhe-Erkennung mit Nachschwingzeit: Erst wenn die Schwapp-Energie
+    // TANK_REST_HOLD_MS lang kontinuierlich unter den Schwellen liegt,
+    // steht das Wasser ganz still. Das verhindert vorzeitiges Einfrieren
+    // an Oszillations-Nulldurchgängen und gibt dem Wasser eine sichtbare
+    // Ausklingzeit. Der Demo-Modus animiert immer.
+    bool calm = !s_tank_demo
+             && fabsf(s_tilt_vel) <= 0.03f
+             && fabsf(s_tilt_target - s_tilt) <= 0.1f
+             && fabsf(s_fill_target - s_fill) <= 0.1f;
+    if (!calm) {
+        // aktive Bewegung: Wellen aus dem Schwapp-Tempo
+        s_calm_since = 0;
         s_tank_rest = false;
         // Wellen: Amplitude folgt dem Schwapp-Tempo, Phasen laufen
         // gegenläufig (Interferenzbild).
@@ -264,10 +381,21 @@ static void tank_update()
             lv_obj_invalidate(s_tank_water);   // auf inaktivem Tab ein No-op
         }
     } else if (!s_tank_rest) {
-        // genau einmal in die Ruhe übergehen: ruhige Oberfläche zeichnen
-        s_tank_rest = true;
-        s_wave_amp = 0.0f;
-        lv_obj_invalidate(s_tank_water);
+        // Nachschwingzeit: die Wellen klingen allmählich aus, bevor das
+        // Wasser endgültig zur Ruhe kommt.
+        if (s_calm_since == 0) s_calm_since = now;
+        if (now - s_calm_since >= TANK_REST_HOLD_MS) {
+            s_tank_rest = true;
+            s_wave_amp = 0.0f;
+            lv_obj_invalidate(s_tank_water);   // letzter Frame: ruhige Fläche
+        } else {
+            s_wave_amp += (0.0f - s_wave_amp) * 0.03f;
+            s_wave_phase1 += 0.22f;
+            s_wave_phase2 -= 0.15f;
+            if (s_fill > 0.5f && s_wave_amp > 0.05f) {
+                lv_obj_invalidate(s_tank_water);
+            }
+        }
     }
 
     // Labels nur bei Änderung aktualisieren (kein Dauer-Neuzeichnen in Ruhe)
@@ -288,6 +416,83 @@ static void tank_update()
                                   tenths < 0 ? "-" : "+",
                                   (int)abs(tenths / 10), (int)abs(tenths % 10));
         }
+    }
+}
+
+// Tanken-Animation: Tropfen fallen von oben in den Tank, jeder Aufprall
+// lässt den Wasserspiegel steigen und erzeugt Wellen. Läuft nur, wenn der
+// Unter-Tab "Tanken" (Index 1) aktiv ist; bei 100 % folgt eine Pause und
+// dann ein Neustart (Endlos-Loop). Aus ui_task() aufgerufen (~30 Hz).
+static void refill_update(uint32_t now)
+{
+    static uint32_t last_update = 0;
+    if (now - last_update < 33) return;
+    last_update = now;
+
+    if (s_sub_tabview == nullptr || s_refill_water == nullptr) return;
+    if (lv_tabview_get_tab_active(s_sub_tabview) != 1) return;  // nur bei sichtbarem "Tanken"
+
+    lv_area_t coords;
+    lv_obj_get_coords(s_refill_water, &coords);
+    int32_t w = coords.x2 - coords.x1 + 1;
+    int32_t h = coords.y2 - coords.y1 + 1;
+
+    // Voll-Pause und Neustart der Animation
+    if (s_refill_fill >= 100.0f) {
+        if (s_refill_full_since == 0) {
+            s_refill_full_since = now;
+            for (int i = 0; i < REFILL_DROP_COUNT; i++) s_drops[i].active = false;
+        }
+        if (now - s_refill_full_since >= REFILL_FULL_PAUSE_MS) {
+            s_refill_fill = REFILL_START_FILL;
+            s_refill_full_since = 0;
+        }
+        s_refill_wave_amp += (0.0f - s_refill_wave_amp) * 0.03f;
+        s_refill_ph1 += 0.22f;
+        s_refill_ph2 -= 0.15f;
+        if (s_refill_wave_amp > 0.05f) lv_obj_invalidate(s_refill_water);
+        return;
+    }
+    s_refill_full_since = 0;
+
+    // Tropfen: fallen mit Schwerkraft, Aufprall auf der Oberfläche
+    // erhöht den Füllstand und regt Wellen an
+    float surface_rel = h - (s_refill_fill / 100.0f) * h;  // y relativ zum Innenraum
+    for (int i = 0; i < REFILL_DROP_COUNT; i++) {
+        RefillDrop *d = &s_drops[i];
+        if (!d->active) {
+            // neu spawnen oberhalb des Tanks (gestaffelt, damit die
+            // Tropfen nacheinander eintreffen); y < 0 ist noch unsichtbar
+            d->active = true;
+            d->x = 1.0f + (float)(rand() % (w - REFILL_DROP_SIZE - 2));
+            d->y = -(float)(rand() % 150);
+            d->vy = 1.0f;
+            continue;
+        }
+        d->vy += REFILL_GRAVITY;
+        d->y += d->vy;
+        if (d->y + REFILL_DROP_SIZE >= surface_rel) {
+            d->active = false;
+            s_refill_fill += REFILL_FILL_PER_DROP;
+            if (s_refill_fill > 100.0f) s_refill_fill = 100.0f;
+            s_refill_wave_amp += REFILL_WAVE_KICK;
+            if (s_refill_wave_amp > REFILL_WAVE_MAX) s_refill_wave_amp = REFILL_WAVE_MAX;
+        }
+    }
+
+    // Wellen zwischen den Aufprällen ausklingen lassen, Phasen laufen lassen
+    s_refill_wave_amp += (0.0f - s_refill_wave_amp) * 0.02f;
+    s_refill_ph1 += 0.22f;
+    s_refill_ph2 -= 0.15f;
+
+    lv_obj_invalidate(s_refill_water);
+
+    // Füllstands-Label nur bei Änderung
+    static int last_fill_int = -1;
+    int fill_int = (int)lroundf(s_refill_fill);
+    if (fill_int != last_fill_int) {
+        last_fill_int = fill_int;
+        lv_label_set_text_fmt(s_refill_level_value, "%d %%", fill_int);
     }
 }
 
@@ -313,7 +518,16 @@ void ui_set_tank_motion(float roll_deg, float pitch_deg)
     // Wasser vollständig (siehe tank_update()).
     s_roll_filtered += (roll_deg - s_roll_filtered) * TANK_ROLL_EMA_ALPHA;
     if (fabsf(s_roll_filtered - s_tilt_target) >= TANK_MOTION_DEADBAND_DEG) {
+        float delta = fabsf(s_roll_filtered - s_tilt_target);
         s_tilt_target = s_roll_filtered;
+        // Impuls-Anregung: Auch kleine Lageänderungen erzeugen starke
+        // Wellen (Mindest-Amplitude plus Zuschlag pro Grad Änderung).
+        // Weckt das Wasser aus der Ruhe und startet die Nachschwingzeit neu.
+        float kick = TANK_WAVE_KICK_MIN + TANK_WAVE_KICK_GAIN * delta;
+        if (kick > TANK_WAVE_MAX) kick = TANK_WAVE_MAX;
+        if (kick > s_wave_amp) s_wave_amp = kick;
+        s_tank_rest = false;
+        s_calm_since = 0;
     }
 }
 
@@ -337,4 +551,5 @@ void ui_task()
 {
     ui_tick();
     tank_update();
+    refill_update(millis());
 }
