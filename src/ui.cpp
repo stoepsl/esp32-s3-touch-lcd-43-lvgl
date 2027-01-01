@@ -9,6 +9,7 @@
 // tab_tank, tab_konfig, title, card_temp, temp_title, temp_label,
 // temp_slider).
 #include "eez_ui/ui.h"
+#include "vehicle_img.h"
 
 // ---------- Temperatur-Slider (Werte vom Nano 33 BLE per I2C) ----------
 // Bereich -20,0..+40,0 °C in 0,1-°C-Schritten (int32 in Zehnteln)
@@ -520,19 +521,19 @@ static void refill_update(uint32_t now)
     }
 }
 
-// ---------- Fahrzeuglage (Tab "Lage"): Chassis-Draufsicht ----------
-// Symbolische Draufsicht von oben: Boden + 4 Räder. Die Radfarbe zeigt, wie
-// stark die jeweilige Ecke nach unten hängt: grün bei ~0°, gelb bei ~3°,
-// rot ab ~6° Neigung. Vorzeichen-Konvention (Slave): roll > 0 = +X-Seite
-// (rechts) unten, pitch > 0 = +Y-Seite (vorne) unten. Um in Waage zu stehen,
-// muss die tiefe Seite ANGEHOBEN werden — das zeigt der Hinweis-Text.
+// ---------- Fahrzeuglage (Tab "Lage"): 3D-Fahrzeugmodell ----------
+// Halbtransparentes 3D-Modell des Citroen Jumpers als Technik-Illustration
+// (tools/render_vehicle.py -> src/vehicle_img.c/h, Perspektive Heck-3/4
+// leicht von oben, d. h. vorne ist oben im Bild). Die vier Rad-Marker
+// (farbige Kreise auf den projizierten Boden-Berührpunkten der Reifen,
+// in der z-order HINTER dem Bild) zeigen live, wie stark die jeweilige
+// Ecke nach unten haengt: gruen bei ~0°, gelb bei ~3°, rot ab ~6° Neigung.
+// Vorzeichen-Konvention (Slave): roll > 0 = +X-Seite (rechts) unten,
+// pitch > 0 = +Y-Seite (vorne) unten. Um in Waage zu stehen, muss die tiefe
+// Seite ANGEHOBEN werden — das zeigt der Hinweis-Text.
 
-#define LAGE_CHASSIS_X   180
-#define LAGE_CHASSIS_Y   64
-#define LAGE_CHASSIS_W   300
-#define LAGE_CHASSIS_H   210
-#define LAGE_WHEEL_W     36
-#define LAGE_WHEEL_H     64
+#define VEH_IMG_X       60    // Position des 3D-Bildes im Tab
+#define VEH_IMG_Y       70
 #define LAGE_LEVEL_DEG   1.0f  // bis hier gilt das Auto als "in Waage"
 #define LAGE_HINT_DEG    0.5f  // ab hier zählt eine Achse als "tief"
 #define LAGE_EMA_ALPHA   0.3f  // Glättung der Lage-Werte (~20 Hz Aufruf)
@@ -600,16 +601,23 @@ static lv_color_t lage_color(float tilt_deg)
     return lv_color_make((uint8_t)r, (uint8_t)g, (uint8_t)b);
 }
 
-static lv_obj_t *lage_wheel(lv_obj_t *parent, int32_t x, int32_t y)
+// Rad-Marker: flache Ellipse auf dem Boden (Kreis mit Durchmesser 2*rx,
+// per transform_scale_y auf ry/rx gestaucht; Pivot = Objektzentrum,
+// 256 = 100 %). Liegt in der z-order HINTER dem Fahrzeugbild.
+static lv_obj_t *lage_marker(lv_obj_t *parent, int32_t cx, int32_t cy,
+                             int32_t rx, int32_t ry)
 {
     lv_obj_t *w = lv_obj_create(parent);
-    lv_obj_set_pos(w, x, y);
-    lv_obj_set_size(w, LAGE_WHEEL_W, LAGE_WHEEL_H);
-    lv_obj_set_style_radius(w, 10, 0);
+    lv_obj_set_pos(w, cx - rx, cy - rx);
+    lv_obj_set_size(w, 2 * rx, 2 * rx);
+    lv_obj_set_style_radius(w, rx, 0);
     lv_obj_set_style_bg_color(w, lv_color_hex(0x4CAF50), 0);  // Start: grün
-    lv_obj_set_style_bg_opa(w, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(w, 0, 0);
+    lv_obj_set_style_bg_opa(w, LV_OPA_90, 0);
+    lv_obj_set_style_border_color(w, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_opa(w, LV_OPA_40, 0);
+    lv_obj_set_style_border_width(w, 2, 0);
     lv_obj_set_style_pad_all(w, 0, 0);
+    lv_obj_set_style_transform_scale_y(w, (int32_t)((256 * ry) / rx), 0);
     lv_obj_set_flag(w, LV_OBJ_FLAG_CLICKABLE, false);
     return w;
 }
@@ -621,40 +629,41 @@ static void lage_ui_create()
     lv_obj_t *title = tank_label(tab, "Fahrzeuglage", 0, 0, &lv_font_montserrat_28, 0xE8EAED);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 12);
 
-    // Boden (Chassis) von oben
-    lv_obj_t *floor = lv_obj_create(tab);
-    lv_obj_set_pos(floor, LAGE_CHASSIS_X, LAGE_CHASSIS_Y);
-    lv_obj_set_size(floor, LAGE_CHASSIS_W, LAGE_CHASSIS_H);
-    lv_obj_set_style_bg_color(floor, lv_color_hex(0x1F2630), 0);
-    lv_obj_set_style_bg_opa(floor, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(floor, lv_color_hex(0x9AA0A6), 0);
-    lv_obj_set_style_border_width(floor, 2, 0);
-    lv_obj_set_style_radius(floor, 16, 0);
-    lv_obj_set_style_pad_all(floor, 0, 0);
-    lv_obj_set_flag(floor, LV_OBJ_FLAG_CLICKABLE, false);
+    // 4 Rad-Marker als flache Boden-Ellipsen (Mitte + Radien aus dem
+    // generierten Header). WICHTIG: vor dem Bild erzeugen → sie liegen in
+    // der z-order HINTER dem halbtransparenten Auto: Die nahen Räder
+    // (links) stehen sichtbar auf ihren Ellipsen, die fernen (rechts)
+    // scheinen gedimmt durch die Karosserie hindurch.
+    s_wheel_fl = lage_marker(tab, VEH_IMG_X + VEH_WHEEL_FL_X, VEH_IMG_Y + VEH_WHEEL_FL_Y,
+                             VEH_WHEEL_FL_RX, VEH_WHEEL_FL_RY);
+    s_wheel_fr = lage_marker(tab, VEH_IMG_X + VEH_WHEEL_FR_X, VEH_IMG_Y + VEH_WHEEL_FR_Y,
+                             VEH_WHEEL_FR_RX, VEH_WHEEL_FR_RY);
+    s_wheel_rl = lage_marker(tab, VEH_IMG_X + VEH_WHEEL_RL_X, VEH_IMG_Y + VEH_WHEEL_RL_Y,
+                             VEH_WHEEL_RL_RX, VEH_WHEEL_RL_RY);
+    s_wheel_rr = lage_marker(tab, VEH_IMG_X + VEH_WHEEL_RR_X, VEH_IMG_Y + VEH_WHEEL_RR_Y,
+                             VEH_WHEEL_RR_RX, VEH_WHEEL_RR_RY);
 
-    // Orientierungs-Marke: vorne ist oben im Display
-    tank_label(tab, "VORNE", LAGE_CHASSIS_X + LAGE_CHASSIS_W / 2 - 32, LAGE_CHASSIS_Y - 24,
+    // 3D-Fahrzeugmodell (halbtransparent, von tools/render_vehicle.py generiert)
+    lv_obj_t *img = lv_image_create(tab);
+    lv_image_set_src(img, &vehicle_img);
+    lv_obj_set_pos(img, VEH_IMG_X, VEH_IMG_Y);
+    lv_obj_set_flag(img, LV_OBJ_FLAG_CLICKABLE, false);
+
+    // Orientierungs-Marke: vorne ist oben im Bild (Heck-3/4-Perspektive)
+    tank_label(tab, "VORNE", VEH_IMG_X + VEH_IMG_W / 2 - 32, VEH_IMG_Y - 24,
                &lv_font_montserrat_14, 0x9AA0A6);
 
-    // 4 Räder an den Ecken (ragen seitlich etwas über den Boden hinaus)
-    s_wheel_fl = lage_wheel(tab, LAGE_CHASSIS_X - 14, LAGE_CHASSIS_Y + 16);
-    s_wheel_fr = lage_wheel(tab, LAGE_CHASSIS_X + LAGE_CHASSIS_W - LAGE_WHEEL_W + 14, LAGE_CHASSIS_Y + 16);
-    s_wheel_rl = lage_wheel(tab, LAGE_CHASSIS_X - 14, LAGE_CHASSIS_Y + LAGE_CHASSIS_H - LAGE_WHEEL_H - 16);
-    s_wheel_rr = lage_wheel(tab, LAGE_CHASSIS_X + LAGE_CHASSIS_W - LAGE_WHEEL_W + 14,
-                            LAGE_CHASSIS_Y + LAGE_CHASSIS_H - LAGE_WHEEL_H - 16);
-
     // Rechte Spalte: Status, Anhebe-Hinweis, Rohwerte
-    const int32_t rx = LAGE_CHASSIS_X + LAGE_CHASSIS_W + 40;
-    s_lage_status = tank_label(tab, "In Waage", rx, LAGE_CHASSIS_Y + 20, &lv_font_montserrat_28, 0x4CAF50);
-    s_lage_hint = tank_label(tab, "", rx, LAGE_CHASSIS_Y + 62, &lv_font_montserrat_16, 0xE8EAED);
-    s_lage_roll_value = tank_label(tab, "X: +0.0 °", rx, LAGE_CHASSIS_Y + 110, &lv_font_montserrat_14, 0x9AA0A6);
-    s_lage_pitch_value = tank_label(tab, "Y: +0.0 °", rx, LAGE_CHASSIS_Y + 132, &lv_font_montserrat_14, 0x9AA0A6);
-    s_lage_nodata = tank_label(tab, "(keine Lagedaten)", rx, LAGE_CHASSIS_Y + 170, &lv_font_montserrat_14, 0x9AA0A6);
+    const int32_t rx = VEH_IMG_X + VEH_IMG_W + 40;
+    s_lage_status = tank_label(tab, "In Waage", rx, VEH_IMG_Y + 20, &lv_font_montserrat_28, 0x4CAF50);
+    s_lage_hint = tank_label(tab, "", rx, VEH_IMG_Y + 62, &lv_font_montserrat_16, 0xE8EAED);
+    s_lage_roll_value = tank_label(tab, "X: +0.0 °", rx, VEH_IMG_Y + 110, &lv_font_montserrat_14, 0x9AA0A6);
+    s_lage_pitch_value = tank_label(tab, "Y: +0.0 °", rx, VEH_IMG_Y + 132, &lv_font_montserrat_14, 0x9AA0A6);
+    s_lage_nodata = tank_label(tab, "(keine Lagedaten)", rx, VEH_IMG_Y + 170, &lv_font_montserrat_14, 0x9AA0A6);
 
     // Kalibrier-Button + Feedback-Label darunter
     lv_obj_t *btn = lv_button_create(tab);
-    lv_obj_set_pos(btn, rx, LAGE_CHASSIS_Y + 200);
+    lv_obj_set_pos(btn, rx, VEH_IMG_Y + 200);
     lv_obj_set_size(btn, 220, 48);
     lv_obj_set_style_bg_color(btn, lv_color_hex(0x2196F3), 0);
     lv_obj_set_style_radius(btn, 8, 0);
@@ -664,7 +673,7 @@ static void lage_ui_create()
     lv_obj_center(btn_label);
     lv_obj_set_style_text_color(btn_label, lv_color_hex(0xFFFFFF), 0);
 
-    s_lage_calib_feedback = tank_label(tab, "", rx, LAGE_CHASSIS_Y + 254,
+    s_lage_calib_feedback = tank_label(tab, "", rx, VEH_IMG_Y + 254,
                                        &lv_font_montserrat_14, 0x4CAF50);
 }
 

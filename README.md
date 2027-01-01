@@ -31,6 +31,9 @@ Tabview mit den Tabs Main, Lage, Tank und Konfig.
 ```
 ├── esp32-s3-touch-lcd-43-gui.eez-project   EEZ-Studio-Projekt (LVGL 9, 800x480) — GUI hier bearbeiten
 ├── platformio.ini        Board: esp32-s3-devkitc-1, 8 MB Flash, OPI-PSRAM, lib_deps: lvgl ^9.2
+├── images/               Referenzfoto (jumper.png) + Render (jumper_3d.png)
+├── tools/
+│   └── render_vehicle.py 3D-Modell des Jumpers + Renderer -> src/vehicle_img.c/h
 ├── include/
 │   ├── board_config.h    Alle Pins & Timings des Boards (aus dem offiziellen Waveshare-Wiki)
 │   └── lv_conf.h         LVGL-v9-Konfiguration (aktiviert via -DLV_CONF_INCLUDE_SIMPLE)
@@ -41,6 +44,7 @@ Tabview mit den Tabs Main, Lage, Tank und Konfig.
     ├── gt911.h/.cpp      GT911-Touch-Treiber (Reset-Sequenz, Punkt-Register 0x814E/0x814F)
     ├── lvgl_port.h/.cpp  LVGL-Portierung: Flush-Callback, Touch-Indev, Tick/Timer
     ├── storage.h/.cpp    NVS-Persistenz der Nullpunkt-Kalibrierung (Preferences)
+    ├── vehicle_img.c/h   VON tools/render_vehicle.py GENERIERT (3D-Bild + Rad-Marker-Positionen)
     ├── ui.h/.cpp         Glue: ruft ui_init() aus src/eez_ui auf und verdrahtet Events
     └── eez_ui/           VON EEZ STUDIO GENERIERT (ui.c/h, screens.c/h, ...) — nicht per Hand editieren
 ```
@@ -128,20 +132,28 @@ Schnittstellen für die realen Daten (werden aus `main.cpp` aufgerufen):
   `pitch_deg` ist für den Tank reserviert (die 2D-Seitenansicht zeigt nur
   eine Kippachse).
 - `ui_set_attitude(roll_deg, pitch_deg)` — Fahrzeuglage auf dem Tab `Lage`
-  (physikalische Grade, unskaliert): steuert die Radfarben der
-  Chassis-Draufsicht und den Anhebe-Hinweis (siehe unten).
+  (physikalische Grade, unskaliert): steuert die Rad-Marker-Farben des
+  3D-Fahrzeugmodells und den Anhebe-Hinweis (siehe unten).
 
-**Tab „Lage“: Fahrzeuglage (code-erzeugt, `lage_ui_create()`):** Symbolische
-Draufsicht von oben — nur Boden (Chassis-Rechteck) + 4 Räder an den Ecken,
-mit „VORNE"-Marke oben. Die **Radfarbe** zeigt, wie stark die jeweilige Ecke
-nach unten hängt: **grün bei ~0°, gelb bei ~3°, rot ab ~6°** (Farbverlauf in
-`lage_color()`). Daneben ein Status („In Waage" / „Nicht in Waage", Schwelle
-`LAGE_LEVEL_DEG` = 1°) und ein **Anhebe-Hinweis** („vorne rechts anheben"
-etc.): Um in Waage zu stehen, muss die tiefe Seite angehoben werden.
-Vorzeichen-Konvention: `roll > 0` = +X-Seite (rechts) unten, `pitch > 0` =
-+Y-Seite (vorne) unten — bei abweichender Einbaulage des Nano Vorzeichen in
-`main.cpp`/`ui.cpp` umdrehen. Bis die ersten Daten eintreffen, steht
-„(keine Lagedaten)".
+**Tab „Lage“: Fahrzeuglage (code-erzeugt, `lage_ui_create()`):** Halbtransparentes
+**3D-Modell des Citroën Jumpers** (Wohnmobil) als Technik-Illustration —
+erzeugt von `tools/render_vehicle.py` (Geometrie + kleiner Software-Renderer,
+Perspektive Heck-3/4 von oben, daher „VORNE" oben im Bild; Referenzfoto:
+`images/jumper.png`, Render: `images/jumper_3d.png`). Das Modell hat gerundete
+Heck-Ecken und Dachkanten, Halbkreis-Radhäuser, Dachfenster, dritte Bremsleuchte,
+Tankklappe und Schiebetür-Schiene. Export als LVGL-Image (ARGB8888, 300×330,
+`src/vehicle_img.c/h` — bei Modelländerungen Skript neu laufen lassen, es
+schreibt Bild, C-Array und die projizierten Rad-Marker-Positionen neu).
+Die **vier Rad-Marker** (farbige Kreise auf den projizierten Radpositionen)
+zeigen live, wie stark die jeweilige Ecke nach unten hängt: **grün bei ~0°,
+gelb bei ~3°, rot ab ~6°** (Farbverlauf in `lage_color()`). Daneben ein Status
+(„In Waage" / „Nicht in Waage", Schwelle `LAGE_LEVEL_DEG` = 1°) und ein
+**Anhebe-Hinweis** („vorne rechts anheben" etc.): Um in Waage zu stehen, muss
+die tiefe Seite angehoben werden. Vorzeichen-Konvention: `roll > 0` = +X-Seite
+(rechts) unten, `pitch > 0` = +Y-Seite (vorne) unten — bei abweichender
+Einbaulage des Nano Vorzeichen in `main.cpp`/`ui.cpp` umdrehen. Bis die ersten
+Daten eintreffen, steht „(keine Lagedaten)". Hinweis: Der vorder-rechte Marker
+liegt auf der Dachfläche, weil das ferne Rad vom Aufbau verdeckt ist.
 
 **Nullpunkt-Kalibrierung (persistent im NVS):** Neben der Fahrzeuglage liegt
 der Button **„Nullpunkt setzen"**. Er speichert die aktuell gemittelte Lage

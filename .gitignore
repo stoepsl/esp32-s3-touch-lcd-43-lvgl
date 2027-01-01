@@ -3,3 +3,4 @@
 # Build-Artefakte, die EEZ Studio schreibt
 src/eez_ui/.eez-project-build
 *-ui-state
+__pycache__/
