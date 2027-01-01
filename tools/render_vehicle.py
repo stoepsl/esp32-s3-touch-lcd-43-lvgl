@@ -137,6 +137,8 @@ Y_REAR  = -2.433   # Heck: Gesamtlaenge 5,413 m (L2)
 Z_FLOOR = 0.42     # Unterkante Karosserie
 Z_ROOF  = 2.72     # Hochdach (Mitte); die Seitenwaende enden bei Z_ROOF-0.12,
                    # darueber rundet das Dach ueber zwei Ringstufen ein
+Y_ROOF_FRONT = 2.00  # vordere Kante des ebenen Dachs = Oberkante der steilen
+                     # Frontschräge ueber der Windschutzscheibe
 AXLE_F, AXLE_R = 1.982, -1.468  # Radstand 3,45 m (L2); Ueberhaenge
                                  # 1,00 m vorn / 0,97 m hinten
 WHEEL_R, WHEEL_W = 0.38, 0.26
@@ -187,12 +189,12 @@ def build_vehicle():
     # Wie auf images/jumper.png: Das Hochdach ueberdeckt die Kabine praktisch
     # auf Hinterdach-Hoehe — der Anstieg passiert nur ganz vorn als steile
     # Schräge direkt ueber der Windschutzscheiben-Oberkante (siehe
-    # cab_profile). Der Kasten hier laeuft deshalb bis zur B-Saeule (1.55)
-    # mit ebener Dachkante; Heck mit gerundeten Ecken. Bei open_front bleibt
-    # die Vorderwand weg: Kabine und Heckkabine bilden einen durchgehenden
-    # Raum (keine Trennwand an der B-Saeule).
+    # cab_profile). Der Kasten laeuft bis zur vorderen Dachkante
+    # (Y_ROOF_FRONT) mit ebener Dachkante; Heck mit gerundeten Ecken.
+    # Bei open_front bleibt die Vorderwand weg: Kabine und Heckkabine
+    # bilden einen durchgehenden Raum (keine Trennwand).
     R_REAR = 0.22
-    body = rounded_rect(-W, Y_REAR, W, 1.55, R_REAR, 0.0)
+    body = rounded_rect(-W, Y_REAR, W, Y_ROOF_FRONT, R_REAR, 0.0)
     extrude_z(body, Z_FLOOR, Z_ROOF - 0.12, C_BODY, open_front=True)
     # Heller Innenboden ueber das ganze Fahrzeug, damit die Durchsicht
     # nicht ins Leere geht
@@ -201,9 +203,11 @@ def build_vehicle():
          (0xC9, 0xCE, 0xD4, 95), C_EDGE_DARK)
 
     # Dachkanten gerundet (2 Ringstufen) + Dachflaeche ueber den ganzen
-    # ebenen Dachbereich (B-Saeule bis Heck)
-    p1 = rounded_rect(-W+0.05, Y_REAR+0.05, W-0.05, 1.55-0.05, R_REAR-0.05, 0.0)
-    p2 = rounded_rect(-W+0.12, Y_REAR+0.12, W-0.12, 1.55-0.12, R_REAR-0.12, 0.0)
+    # ebenen Dachbereich (vordere Dachkante bis Heck). Die Ringstufen
+    # laufen auch ueber die vordere Kante: der Uebergang von der steilen
+    # Frontschräge ins ebene Dach wird so abgerundet (Dachrundung vorn).
+    p1 = rounded_rect(-W+0.05, Y_REAR+0.05, W-0.05, Y_ROOF_FRONT-0.05, R_REAR-0.05, 0.0)
+    p2 = rounded_rect(-W+0.12, Y_REAR+0.12, W-0.12, Y_ROOF_FRONT-0.12, R_REAR-0.12, 0.0)
     ring_z(body, p1, Z_ROOF - 0.12, Z_ROOF - 0.05, C_BODY)
     ring_z(p1, p2, Z_ROOF - 0.05, Z_ROOF, C_ROOF)
     face([(x, y, Z_ROOF) for (x, y) in p2], C_ROOF, C_EDGE)
@@ -217,28 +221,32 @@ def build_vehicle():
 
     # --- Frontpartie: Kabine mit Hochdach auf Hinterdach-Hoehe ---
     # Wie auf images/jumper.png: kurze steile Motorhaube, tief ansetzende
-    # stark geneigte Windschutzscheibe (~28 Grad). Ueber der Scheiben-
-    # Oberkante (2.26, 1.95) steigt das Dach als steile Schräge binnen
-    # 0,26 m auf die volle Wandhoehe (Z_ROOF-0.12) an und bleibt dann bis
-    # zur B-Saeule eben — das Kabinen Dach liegt so auf Hinterdach-Hoehe.
+    # stark geneigte Windschutzscheibe (~28 Grad). Die Scheibe reicht bis
+    # zur Oberkante 2,12 m (wie alle Fenster); darueber steigt das Dach als
+    # steile Schräge auf die volle Wandhoehe (Z_ROOF-0.12) an — das
+    # Kabinen dach liegt so auf Hinterdach-Hoehe. Ab Y_ROOF_FRONT
+    # uebernimmt der Kasten mit seinen Ringstufen die Dachrundung.
     cab_profile = [
-        (1.55, Z_FLOOR), (Y_FRONT, Z_FLOOR), (Y_FRONT, 0.95),
-        (2.72, 1.10), (2.26, 1.95), (2.00, Z_ROOF - 0.12), (1.55, Z_ROOF - 0.12),
+        (Y_ROOF_FRONT, Z_FLOOR), (Y_FRONT, Z_FLOOR), (Y_FRONT, 0.95),
+        (2.72, 1.10), (2.168, 2.12), (Y_ROOF_FRONT, Z_ROOF - 0.12),
     ]
-    # skip_closing laesst die Rueckwand an der B-Saeule weg (Trennwand)
+    # skip_closing laesst die Wand an der vorderen Dachkante weg
+    # (durchgehender Raum, keine Trennwand)
     prism_x(cab_profile, -W, W, C_BODY, skip_closing=True)
 
     # Windschutzscheibe (auf der Schraege, leicht nach aussen versetzt).
-    # Scheiben-Ebene: (2.72,1.10) -> (2.26,1.95); Glas um 0.06 entlang der
+    # Scheiben-Ebene: (2.72,1.10) -> (2.168,2.12); Glas um 0.06 entlang der
     # Ebene eingerueckt und 0.006 entlang der Normalen nach aussen versetzt.
-    quad((-W+0.10, 2.696, 1.156), (-W+0.10, 2.294, 1.900),
-         (W-0.10, 2.294, 1.900), (W-0.10, 2.696, 1.156), C_GLASS)
+    quad((-W+0.10, 2.696, 1.156), (-W+0.10, 2.202, 2.070),
+         (W-0.10, 2.202, 2.070), (W-0.10, 2.696, 1.156), C_GLASS)
 
     # Seitenscheiben Fahrerhaus (beide Seiten): Trapez, dessen Vorderkante
     # der A-Saeulen-Neigung folgt (Foto: Fenster vorn abgeschraegt).
+    # Oberkante auf 2,12 m hochgezogen (wie alle Fenster), Vorderkante
+    # mit gleicher Neigung wie bisher.
     for sx in (-1, 1):
         x = sx * (W + 0.004)
-        quad((x, 1.70, 1.16), (x, 2.42, 1.16), (x, 2.12, 1.86), (x, 1.70, 1.86),
+        quad((x, 1.70, 1.16), (x, 2.42, 1.16), (x, 2.01, 2.12), (x, 1.70, 2.12),
              C_GLASS, C_EDGE_DARK)
 
     # --- Fenster im Kasten (je Seite) ---
@@ -249,9 +257,9 @@ def build_vehicle():
 
     # --- Heck (flache Heckflaeche: |x| <= W-R_REAR = 0.805) ---
     yr = Y_REAR - 0.004
-    quad((-0.76, yr, 1.50), (-0.76, yr, 2.15), (-0.10, yr, 2.15), (-0.10, yr, 1.50),
+    quad((-0.76, yr, 1.50), (-0.76, yr, 2.12), (-0.10, yr, 2.12), (-0.10, yr, 1.50),
          C_GLASS, C_EDGE_DARK)
-    quad((0.10, yr, 1.50), (0.10, yr, 2.15), (0.76, yr, 2.15), (0.76, yr, 1.50),
+    quad((0.10, yr, 1.50), (0.10, yr, 2.12), (0.76, yr, 2.12), (0.76, yr, 1.50),
          C_GLASS, C_EDGE_DARK)
     quad((-0.025, yr, Z_FLOOR), (-0.025, yr, Z_ROOF-0.12), (0.025, yr, Z_ROOF-0.12),
          (0.025, yr, Z_FLOOR), C_SKIRT, None)          # Tuerspalt
