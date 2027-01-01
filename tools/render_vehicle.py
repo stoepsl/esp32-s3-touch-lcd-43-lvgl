@@ -95,10 +95,12 @@ def box(x0, y0, z0, x1, y1, z1, fill, edge=C_EDGE, skip=()):
     if 'front' not in skip:
         quad((x0,y1,z0),(x0,y1,z1),(x1,y1,z1),(x1,y1,z0), fill, edge)
 
-def prism_x(profile_yz, x0, x1, fill, edge=C_EDGE, caps=True):
-    """Profil in der y-z-Ebene entlang x extrudieren (Fahrzeug-Seitenprofil)."""
+def prism_x(profile_yz, x0, x1, fill, edge=C_EDGE, caps=True, skip_closing=False):
+    """Profil in der y-z-Ebene entlang x extrudieren (Fahrzeug-Seitenprofil).
+    skip_closing: das schliessende Segment (letzter -> erster Punkt) weglassen;
+    dort schliesst ein anderes Bauteil an (keine Trennwand)."""
     n = len(profile_yz)
-    for i in range(n):
+    for i in range(n - 1 if skip_closing else n):
         y0, z0 = profile_yz[i]
         y1, z1 = profile_yz[(i+1) % n]
         quad((x0,y0,z0),(x0,y1,z1),(x1,y1,z1),(x1,y0,z0), fill, edge)
@@ -155,12 +157,17 @@ def rounded_rect(x0, y0, x1, y1, r_rear, r_front, seg=5):
     arc(x0 + r_front, y1 - r_front, r_front, 90,  180)   # Front links
     return pts
 
-def extrude_z(profile, z0, z1, fill, edge=C_EDGE, cap_top=None):
-    """Profil (x,y) vertikal extrudieren; cap_top = Farbe der Deckflaeche."""
+def extrude_z(profile, z0, z1, fill, edge=C_EDGE, cap_top=None, open_front=False):
+    """Profil (x,y) vertikal extrudieren; cap_top = Farbe der Deckflaeche.
+    open_front: Segmente an der vorderen Kante (max y) weglassen — dort
+    schliesst die Fahrerkabine an (keine Trennwand)."""
     n = len(profile)
+    ymax = max(y for (_, y) in profile)
     for i in range(n):
         ax, ay = profile[i]
         bx, by = profile[(i + 1) % n]
+        if open_front and ay >= ymax - 1e-9 and by >= ymax - 1e-9:
+            continue
         quad((ax, ay, z0), (bx, by, z0), (bx, by, z1), (ax, ay, z1), fill, edge)
     if cap_top is not None:
         face([(x, y, z1) for (x, y) in profile], cap_top, edge)
@@ -181,10 +188,12 @@ def build_vehicle():
     # auf Hinterdach-Hoehe — der Anstieg passiert nur ganz vorn als steile
     # Schräge direkt ueber der Windschutzscheiben-Oberkante (siehe
     # cab_profile). Der Kasten hier laeuft deshalb bis zur B-Saeule (1.55)
-    # mit ebener Dachkante; Heck mit gerundeten Ecken.
+    # mit ebener Dachkante; Heck mit gerundeten Ecken. Bei open_front bleibt
+    # die Vorderwand weg: Kabine und Heckkabine bilden einen durchgehenden
+    # Raum (keine Trennwand an der B-Saeule).
     R_REAR = 0.22
     body = rounded_rect(-W, Y_REAR, W, 1.55, R_REAR, 0.0)
-    extrude_z(body, Z_FLOOR, Z_ROOF - 0.12, C_BODY)
+    extrude_z(body, Z_FLOOR, Z_ROOF - 0.12, C_BODY, open_front=True)
     # Heller Innenboden ueber das ganze Fahrzeug, damit die Durchsicht
     # nicht ins Leere geht
     face([(-W+0.06, Y_REAR+0.06, Z_FLOOR+0.01), (W-0.06, Y_REAR+0.06, Z_FLOOR+0.01),
@@ -216,7 +225,8 @@ def build_vehicle():
         (1.55, Z_FLOOR), (Y_FRONT, Z_FLOOR), (Y_FRONT, 0.95),
         (2.72, 1.10), (2.26, 1.95), (2.00, Z_ROOF - 0.12), (1.55, Z_ROOF - 0.12),
     ]
-    prism_x(cab_profile, -W, W, C_BODY)
+    # skip_closing laesst die Rueckwand an der B-Saeule weg (Trennwand)
+    prism_x(cab_profile, -W, W, C_BODY, skip_closing=True)
 
     # Windschutzscheibe (auf der Schraege, leicht nach aussen versetzt).
     # Scheiben-Ebene: (2.72,1.10) -> (2.26,1.95); Glas um 0.06 entlang der
