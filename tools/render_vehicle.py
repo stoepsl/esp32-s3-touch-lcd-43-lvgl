@@ -133,9 +133,8 @@ W = 1.025          # halbe Breite
 Y_FRONT = 2.98     # Bug (vorne) — fixer Anker
 Y_REAR  = -2.433   # Heck: Gesamtlaenge 5,413 m (L2)
 Z_FLOOR = 0.42     # Unterkante Karosserie
-Z_ROOF  = 2.72     # Hochdach
-Y_SPLIT = -0.30    # ab hier (nach hinten) liegt das flache Hochdach; davor
-                   # steigt das Dach als durchgehende Schräge bis hierher an
+Z_ROOF  = 2.72     # Hochdach (Mitte); die Seitenwaende enden bei Z_ROOF-0.12,
+                   # darueber rundet das Dach ueber zwei Ringstufen ein
 AXLE_F, AXLE_R = 1.982, -1.468  # Radstand 3,45 m (L2); Ueberhaenge
                                  # 1,00 m vorn / 0,97 m hinten
 WHEEL_R, WHEEL_W = 0.38, 0.26
@@ -178,12 +177,13 @@ def ring_z(p_out, p_in, z0, z1, fill, edge=C_EDGE):
 
 def build_vehicle():
     # --- Karosserie: durchgehender Kasten, KEINE abgesetzte Fahrerkabine ---
-    # Wie auf den Fotos (images/jumper.png, images/images.jpeg): Das Dach
-    # steigt ab der Windschutzscheiben-Oberkante als durchgehende flache
-    # Schräge bis zur vollen Hochdach-Hoehe (Y_SPLIT) an, dahinter liegt
-    # das flache Hochdach. Heck mit gerundeten Ecken.
+    # Wie auf images/jumper.png: Das Hochdach ueberdeckt die Kabine praktisch
+    # auf Hinterdach-Hoehe — der Anstieg passiert nur ganz vorn als steile
+    # Schräge direkt ueber der Windschutzscheiben-Oberkante (siehe
+    # cab_profile). Der Kasten hier laeuft deshalb bis zur B-Saeule (1.55)
+    # mit ebener Dachkante; Heck mit gerundeten Ecken.
     R_REAR = 0.22
-    body = rounded_rect(-W, Y_REAR, W, Y_SPLIT, R_REAR, 0.0)
+    body = rounded_rect(-W, Y_REAR, W, 1.55, R_REAR, 0.0)
     extrude_z(body, Z_FLOOR, Z_ROOF - 0.12, C_BODY)
     # Heller Innenboden ueber das ganze Fahrzeug, damit die Durchsicht
     # nicht ins Leere geht
@@ -191,9 +191,10 @@ def build_vehicle():
           (W-0.06, Y_FRONT-0.06, Z_FLOOR+0.01), (-W+0.06, Y_FRONT-0.06, Z_FLOOR+0.01)],
          (0xC9, 0xCE, 0xD4, 95), C_EDGE_DARK)
 
-    # Dachkanten gerundet (2 Ringstufen) + Dachflaeche (nur Hinterteil)
-    p1 = rounded_rect(-W+0.05, Y_REAR+0.05, W-0.05, Y_SPLIT-0.05, R_REAR-0.05, 0.0)
-    p2 = rounded_rect(-W+0.12, Y_REAR+0.12, W-0.12, Y_SPLIT-0.12, R_REAR-0.12, 0.0)
+    # Dachkanten gerundet (2 Ringstufen) + Dachflaeche ueber den ganzen
+    # ebenen Dachbereich (B-Saeule bis Heck)
+    p1 = rounded_rect(-W+0.05, Y_REAR+0.05, W-0.05, 1.55-0.05, R_REAR-0.05, 0.0)
+    p2 = rounded_rect(-W+0.12, Y_REAR+0.12, W-0.12, 1.55-0.12, R_REAR-0.12, 0.0)
     ring_z(body, p1, Z_ROOF - 0.12, Z_ROOF - 0.05, C_BODY)
     ring_z(p1, p2, Z_ROOF - 0.05, Z_ROOF, C_ROOF)
     face([(x, y, Z_ROOF) for (x, y) in p2], C_ROOF, C_EDGE)
@@ -205,23 +206,17 @@ def build_vehicle():
          (0.28, Y_REAR+1.36, Z_ROOF+0.104), (0.28, Y_REAR+0.75, Z_ROOF+0.104),
          (0x8F, 0x9A, 0xA8, 150), C_EDGE_DARK)  # helles Dachfenster-Glas
 
-    # --- Frontpartie: durchgehend bis zum Dach hochgezogen ---
-    # Wie auf den Fotos: kurze steile Motorhaube, tief ansetzende stark
-    # geneigte Windschutzscheibe (~28 Grad). Hinter der Scheiben-Oberkante
-    # (2.26, 1.95) steigt das Dach als durchgehende Schräge an — kein
-    # abgesetztes Fahrerhausdach, kein Sprung am B-Säulen-Übergang.
+    # --- Frontpartie: Kabine mit Hochdach auf Hinterdach-Hoehe ---
+    # Wie auf images/jumper.png: kurze steile Motorhaube, tief ansetzende
+    # stark geneigte Windschutzscheibe (~28 Grad). Ueber der Scheiben-
+    # Oberkante (2.26, 1.95) steigt das Dach als steile Schräge binnen
+    # 0,26 m auf die volle Wandhoehe (Z_ROOF-0.12) an und bleibt dann bis
+    # zur B-Saeule eben — das Kabinen Dach liegt so auf Hinterdach-Hoehe.
     cab_profile = [
         (1.55, Z_FLOOR), (Y_FRONT, Z_FLOOR), (Y_FRONT, 0.95),
-        (2.72, 1.10), (2.26, 1.95), (1.55, 2.13),
+        (2.72, 1.10), (2.26, 1.95), (2.00, Z_ROOF - 0.12), (1.55, Z_ROOF - 0.12),
     ]
     prism_x(cab_profile, -W, W, C_BODY)
-
-    # Mittlerer Abschnitt: Dachschräge kollinear weiter bis zur vollen
-    # Hochdach-Hoehe bei Y_SPLIT (dort schliesst das flache Hochdach an).
-    mid_profile = [
-        (Y_SPLIT, Z_FLOOR), (1.55, Z_FLOOR), (1.55, 2.13), (Y_SPLIT, Z_ROOF - 0.12),
-    ]
-    prism_x(mid_profile, -W, W, C_BODY)
 
     # Windschutzscheibe (auf der Schraege, leicht nach aussen versetzt).
     # Scheiben-Ebene: (2.72,1.10) -> (2.26,1.95); Glas um 0.06 entlang der
